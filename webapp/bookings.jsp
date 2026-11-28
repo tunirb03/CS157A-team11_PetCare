@@ -99,7 +99,7 @@
                 List<Integer> svcIds = new ArrayList<>(), svcCaps = new ArrayList<>();
                 List<String> svcNames = new ArrayList<>();
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "SELECT sv.ServiceID, sv.ServiceName, sv.Capacity FROM booking_service bs JOIN Service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=?")) {
+                 "SELECT sv.ServiceID, sv.ServiceName, sv.Capacity FROM booking_service bs JOIN Service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=?")) {
                     ps.setInt(1, bookingId);
                     try (ResultSet r = ps.executeQuery()) {
                         while (r.next()) { svcIds.add(r.getInt(1)); svcNames.add(r.getString(2)); svcCaps.add(r.getInt(3)); }
@@ -200,22 +200,23 @@
                         try (ResultSet r = ps.executeQuery()) { if (!r.next()) throw new Exception("Please pick only your own pets."); }
                     }
                 }
-                int sitterId = 0; String serviceNames = "";
+                int sitterId = 0; String serviceNames = ""; String singleCategory = null; int singleDuration = 0;
                 List<java.math.BigDecimal> prices = new ArrayList<>();
                 for (int serviceId : serviceIds) {
-                    int serviceSitter, capacity; java.math.BigDecimal price; String serviceName;
+                    int serviceSitter, capacity; java.math.BigDecimal price; String serviceName; String category; int durationMinutes;
                     try (PreparedStatement ps = conn.prepareStatement(
-                            "SELECT SitterID, Price, Capacity, ServiceName FROM Service WHERE ServiceID=? AND AvailabilityStatus='AVAILABLE'")) {
+                            "SELECT SitterID, Price, Capacity, ServiceName, Category, DurationMinutes FROM Service WHERE ServiceID=? AND AvailabilityStatus='AVAILABLE'")) {
                         ps.setInt(1, serviceId);
                         try (ResultSet r = ps.executeQuery()) {
                             if (!r.next()) throw new Exception("One of the services is not available.");
                             serviceSitter = r.getInt("SitterID"); price = r.getBigDecimal("Price");
-                            capacity = r.getInt("Capacity"); serviceName = r.getString("ServiceName");
+                            capacity = r.getInt("Capacity"); serviceName = r.getString("ServiceName"); category = r.getString("Category"); durationMinutes = r.getInt("DurationMinutes");
                         }
                     }
                     if (sitterId == 0) sitterId = serviceSitter;
                     else if (sitterId != serviceSitter) throw new Exception("Please pick services from one sitter at a time.");
                     prices.add(price);
+                    if (serviceIds.size() == 1) { singleCategory = category; singleDuration = durationMinutes; }
                     serviceNames += (serviceNames.isEmpty() ? "" : ", ") + serviceName;
                     try (PreparedStatement ps = conn.prepareStatement(
                             "SELECT COUNT(*) FROM Booking b JOIN booking_service bs ON bs.BookingID=b.BookingID " +
@@ -223,6 +224,11 @@
                         ps.setInt(1, serviceId); ps.setObject(2, end); ps.setObject(3, start);
                         try (ResultSet r = ps.executeQuery()) { r.next(); if (r.getInt(1) >= capacity) throw new Exception(serviceName + " is fully booked at that time. Try another time."); }
                     }
+                }
+                if (serviceIds.size() == 1 && ("WALKING".equals(singleCategory) || "DAYCARE".equals(singleCategory))) {
+                    long requestedMinutes = java.time.Duration.between(start, end).toMinutes();
+                    if (requestedMinutes != singleDuration)
+                        throw new Exception("This service uses the standard duration of " + singleDuration + " minutes. Please adjust the end time.");
                 }
                 for (int petId : petIds) {
                     try (PreparedStatement ps = conn.prepareStatement(
@@ -350,10 +356,10 @@
              try (ResultSet r = p.executeQuery()) { while (r.next()) myPets.add(new String[]{r.getString(1), r.getString(2), r.getString(3)}); }
          }
          try (PreparedStatement p = c.prepareStatement(
-                 "SELECT sv.ServiceID, sv.ServiceName, st.BusinessName, sv.Price FROM Service sv JOIN Sitter st ON st.UserID=sv.SitterID " +
+                 "SELECT sv.ServiceID, sv.ServiceName, sv.Category, sv.DurationMinutes, sv.Description, st.BusinessName, sv.Price FROM Service sv JOIN Sitter st ON st.UserID=sv.SitterID " +
                  "WHERE sv.AvailabilityStatus='AVAILABLE' AND sv.SitterID=(SELECT MIN(UserID) FROM Sitter) ORDER BY sv.ServiceName");
               ResultSet r = p.executeQuery()) {
-             while (r.next()) services.add(new String[]{r.getString(1), r.getString(2), r.getString(3), String.format("%.2f", r.getDouble(4))});
+                while (r.next()) services.add(new String[]{r.getString(1), r.getString(2), r.getString(3), String.valueOf(r.getInt(4)), r.getString(5), r.getString(6), String.format("%.2f", r.getDouble(7))});
          }
          try (PreparedStatement p = c.prepareStatement("SELECT AddressID, Street, City, AddressType FROM Address WHERE UserID=? ORDER BY AddressID")) {
              p.setInt(1, userId);
@@ -387,7 +393,7 @@
         <legend>Which services?</legend>
         <div class="checks">
         <% for (String[] sv : services) { %>
-          <label class="check"><input type="checkbox" name="serviceId" value="<%= sv[0] %>" data-price="<%= sv[3] %>" <%= keptServices.contains(sv[0]) ? "checked" : "" %>> <%= esc(sv[1]) %> <span class="muted">($<%= sv[3] %>)</span></label>
+          <label class="check"><input type="checkbox" name="serviceId" value="<%= sv[0] %>" data-price="<%= sv[6] %>" data-duration="<%= sv[3] %>" <%= keptServices.contains(sv[0]) ? "checked" : "" %>> <%= esc(sv[1]) %> <span class="muted">· Provider: <%= esc(sv[5]) %> · <%= esc(sv[2].equals("BOARDING") || sv[2].equals("HOUSE_SITTING") ? "overnight (up to 24 hours)" : sv[2].equals("DAYCARE") ? "full day (about 8am–5pm)" : sv[3] + " minutes") %> · $<%= sv[6] %></span><br><span class="muted"><%= esc(sv[4]) %></span></label>
         <% } %>
         </div>
         <p class="hint">Pick services from one sitter. <strong id="estimate">Estimated price: $0.00</strong></p>
@@ -431,11 +437,20 @@
           var boxes = document.querySelectorAll('input[name="serviceId"]');
           var out = document.getElementById('estimate');
           function update() {
-            var total = 0;
-            boxes.forEach(function (b) { if (b.checked) total += parseFloat(b.getAttribute('data-price')) || 0; });
+            var total = 0, selected = [];
+            boxes.forEach(function (b) { if (b.checked) { total += parseFloat(b.getAttribute('data-price')) || 0; selected.push(b); } });
             out.textContent = 'Estimated price: $' + total.toFixed(2);
+            if (selected.length === 1) {
+              var start = document.querySelector('input[name="startTime"]'), end = document.querySelector('input[name="endTime"]');
+              if (start && start.value) {
+                var d = new Date(start.value), mins = parseInt(selected[0].getAttribute('data-duration'), 10) || 0;
+                if (!isNaN(d.getTime()) && mins) { d.setMinutes(d.getMinutes() + mins); var pad = function (n) { return String(n).padStart(2, '0'); }; end.value = d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+              }
+            }
           }
           boxes.forEach(function (b) { b.addEventListener('change', update); });
+          var startBox = document.querySelector('input[name="startTime"]');
+          if (startBox) startBox.addEventListener('change', update);
           update();
         })();
       </script>

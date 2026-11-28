@@ -49,7 +49,7 @@ CS157A-team11_PetCare/
     bookings.jsp         Request and manage bookings (FR4)
     payments.jsp         Record and view payments (FR5)
     reviews.jsp          Leave and view reviews (FR6)
-    careevents.jsp       Drop-off and pick-up times (sitter records, owner views)
+    careevents.jsp       Shared drop-off and pick-up schedule requests
     clients.jsp          Suspend or reactivate client accounts (sitter only)
     reports.jsp          Revenue and booking reports (sitter only)
     calendar.jsp         Monthly calendar of bookings, color-coded by status
@@ -64,7 +64,9 @@ CS157A-team11_PetCare/
 
 ### 1. Create the database
 
-Open `petcare_DB.sql` in MySQL Workbench and run the whole file. It creates the `petcare_manager` database with 14 tables and fills it with sample data. Running it again deletes everything in those tables, including accounts you made in the app, and restores the sample data.
+Open `petcare_DB.sql` in MySQL Workbench and run the whole file. It creates the `petcare_manager` database with the application tables and fills them with sample data. Running it again deletes everything in those tables, including accounts you made in the app, and restores the sample data.
+
+The Eclipse web module deploys the repository's `webapp/` directory, and both tracked database property files point to `petcare_manager`. If an owner page shows stale sitter data, check the active runtime's `META-INF/db.properties` and run the complete `petcare_DB.sql` script again. This resets stale seed rows and restores the single Pawsitive Care sitter, three completed bookings, and three reviews.
 
 ### 2. Add your MySQL login
 
@@ -119,6 +121,8 @@ The other sample owners have placeholder passwords. To make a new owner account,
 4. In either account, open **Payments**, pick the booking, and save a payment.
 5. In the owner account, open **My reviews**, rate the completed booking, and add a tip.
 6. In MySQL Workbench, run `SELECT * FROM audit_log ORDER BY LogID DESC;` to see every step recorded.
+
+Service defaults follow the common Rover-style model: walks are 30 or 60 minutes, boarding and house sitting are overnight services up to 24 hours, and daycare is a full daytime service. Sitters choose a standard service type and set only their price, capacity, and availability.
 
 ## Troubleshooting
 

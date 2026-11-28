@@ -1,5 +1,46 @@
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ include file="/WEB-INF/jspf/db.jspf" %>
+<%!
+    private static final String[] SERVICE_PRESETS = {"WALKING_30", "WALKING_60", "BOARDING_NIGHT", "HOUSE_SITTING_NIGHT", "DAYCARE_DAY"};
+    private String presetName(String preset) {
+        if ("WALKING_60".equals(preset)) return "Dog Walk (60 minutes)";
+        if ("BOARDING_NIGHT".equals(preset)) return "Dog Boarding (overnight)";
+        if ("HOUSE_SITTING_NIGHT".equals(preset)) return "House Sitting (overnight)";
+        if ("DAYCARE_DAY".equals(preset)) return "Dog Daycare (full day)";
+        return "Dog Walk (30 minutes)";
+    }
+    private String presetCategory(String preset) {
+        if ("BOARDING_NIGHT".equals(preset)) return "BOARDING";
+        if ("HOUSE_SITTING_NIGHT".equals(preset)) return "HOUSE_SITTING";
+        if ("DAYCARE_DAY".equals(preset)) return "DAYCARE";
+        return "WALKING";
+    }
+    private int presetMinutes(String preset) {
+        if ("WALKING_60".equals(preset)) return 60;
+        if ("BOARDING_NIGHT".equals(preset) || "HOUSE_SITTING_NIGHT".equals(preset)) return 1440;
+        if ("DAYCARE_DAY".equals(preset)) return 540;
+        return 30;
+    }
+    private String presetDescription(String preset) {
+        if ("WALKING_60".equals(preset)) return "A one-hour neighborhood walk for dogs that need extra exercise.";
+        if ("BOARDING_NIGHT".equals(preset)) return "Your pet stays overnight in the sitter's home, up to 24 hours.";
+        if ("HOUSE_SITTING_NIGHT".equals(preset)) return "The sitter stays overnight in your home with your pet, up to 24 hours.";
+        if ("DAYCARE_DAY".equals(preset)) return "Daytime care at the sitter's home, typically 8am to 5pm.";
+        return "A 30-minute neighborhood walk with your dog.";
+    }
+    private String presetLabel(String preset) {
+        if ("WALKING_60".equals(preset)) return "Dog walking — 60 minutes";
+        if ("BOARDING_NIGHT".equals(preset)) return "Boarding — overnight (up to 24 hours)";
+        if ("HOUSE_SITTING_NIGHT".equals(preset)) return "House sitting — overnight (up to 24 hours)";
+        if ("DAYCARE_DAY".equals(preset)) return "Daycare — full day (about 8am–5pm)";
+        return "Dog walking — 30 minutes";
+    }
+    private String durationText(String category, int minutes) {
+        if ("BOARDING".equals(category) || "HOUSE_SITTING".equals(category)) return "overnight (up to 24 hours)";
+        if ("DAYCARE".equals(category)) return "full day (about 8am–5pm)";
+        return minutes + " minutes";
+    }
+%>
 <%
     if (!isLoggedIn(session)) { response.sendRedirect("index.jsp"); return; }
     boolean sitterUser = isSitter(session);
@@ -9,10 +50,11 @@
     if ("POST".equalsIgnoreCase(request.getMethod()) && sitterUser) {
         String action = request.getParameter("action");
         int id = intParam(request.getParameter("id"), 0);
-        String name = text(request.getParameter("name"));
-        String category = pick(request.getParameter("category"), SERVICE_CATEGORIES);
+        String preset = pick(request.getParameter("preset"), SERVICE_PRESETS);
+        String name = preset == null ? null : presetName(preset);
+        String category = preset == null ? null : presetCategory(preset);
         double price = doubleParam(request.getParameter("price"), -1);
-        int minutes = intParam(request.getParameter("duration"), 0);
+        int minutes = preset == null ? 0 : presetMinutes(preset);
         int capacity = intParam(request.getParameter("capacity"), 0);
         try (Connection conn = openConnection(application)) {
             if (name == null || category == null || price < 0 || minutes < 1 || capacity < 1)
@@ -21,18 +63,21 @@
                 try (PreparedStatement ps = conn.prepareStatement(
                         "INSERT INTO Service(SitterID,ServiceName,Category,Description,Price,DurationMinutes,Capacity) VALUES(?,?,?,?,?,?,?)")) {
                     ps.setInt(1, userId); ps.setString(2, name); ps.setString(3, category);
-                    ps.setString(4, text(request.getParameter("description"))); ps.setDouble(5, price);
+                    ps.setString(4, presetDescription(preset)); ps.setDouble(5, price);
                     ps.setInt(6, minutes); ps.setInt(7, capacity);
                     ps.executeUpdate();
                 }
                 audit(conn, userId, "ADD_SERVICE", "Added service " + name);
                 message = "Service added.";
             } else if ("update".equals(action)) {
+                String editPreset = pick(request.getParameter("preset"), SERVICE_PRESETS);
+                if (editPreset == null) throw new Exception("Please choose a standard service type.");
+                name = presetName(editPreset); category = presetCategory(editPreset); minutes = presetMinutes(editPreset);
                 String availability = request.getParameter("active") != null ? "AVAILABLE" : "UNAVAILABLE";
                 try (PreparedStatement ps = conn.prepareStatement(
                         "UPDATE Service SET ServiceName=?,Category=?,Description=?,Price=?,DurationMinutes=?,Capacity=?,AvailabilityStatus=? " +
                         "WHERE ServiceID=? AND SitterID=?")) {
-                    ps.setString(1, name); ps.setString(2, category); ps.setString(3, text(request.getParameter("description")));
+                    ps.setString(1, name); ps.setString(2, category); ps.setString(3, presetDescription(editPreset));
                     ps.setDouble(4, price); ps.setInt(5, minutes); ps.setInt(6, capacity); ps.setString(7, availability);
                     ps.setInt(8, id); ps.setInt(9, userId);
                     if (ps.executeUpdate() == 0) throw new Exception("That service was not found.");
@@ -59,14 +104,12 @@
   <% if (sitterUser) { %>
   <section class="panel">
     <h2>Add a service</h2>
+    <p class="hint">Choose one of the standard service types. You only need to set your price and capacity; the duration and description are standardized for clear booking requests.</p>
     <form method="post" class="form-grid">
       <input type="hidden" name="action" value="add">
-      <label>Name <input name="name" maxlength="100" required></label>
-      <label>Category <select name="category" required><%= options(SERVICE_CATEGORIES, null) %></select></label>
+      <label class="wide">Service type <select name="preset" required><% for (String p : SERVICE_PRESETS) { %><option value="<%= p %>"><%= esc(presetLabel(p)) %></option><% } %></select></label>
       <label>Price ($) <input name="price" type="number" min="0" step="0.01" required></label>
-      <label>Duration (minutes) <input name="duration" type="number" min="1" value="30" required></label>
       <label>Bookings at once <input name="capacity" type="number" min="1" value="1" required></label>
-      <label class="wide">Description <textarea name="description" maxlength="255"></textarea></label>
       <div class="wide"><button class="btn btn-primary" type="submit">Add service</button></div>
     </form>
   </section>
@@ -90,8 +133,8 @@
       <h3><%= esc(rs.getString("ServiceName")) %>
         <% if (sitterUser && !available) { %><span class="chip chip-cancelled">Inactive</span><% } %></h3>
       <p class="card-meta">
-        <%= esc(label(rs.getString("Category"))) %> · $<%= String.format("%.2f", rs.getDouble("Price")) %>
-        · <%= rs.getInt("DurationMinutes") %> minutes · up to <%= rs.getInt("Capacity") %> booking<%= rs.getInt("Capacity") == 1 ? "" : "s" %> at a time
+        Provider: <strong><%= esc(rs.getString("BusinessName")) %></strong> · <%= esc(label(rs.getString("Category"))) %> · $<%= String.format("%.2f", rs.getDouble("Price")) %>
+        · <%= esc(durationText(rs.getString("Category"), rs.getInt("DurationMinutes"))) %> · up to <%= rs.getInt("Capacity") %> booking<%= rs.getInt("Capacity") == 1 ? "" : "s" %> at a time
       </p>
       <% if (rs.getString("Description") != null) { %><p><%= esc(rs.getString("Description")) %></p><% } %>
 
@@ -101,13 +144,12 @@
         <form method="post" class="form-grid">
           <input type="hidden" name="action" value="update">
           <input type="hidden" name="id" value="<%= rs.getInt("ServiceID") %>">
-          <label>Name <input name="name" maxlength="100" value="<%= esc(rs.getString("ServiceName")) %>" required></label>
-          <label>Category <select name="category" required><%= options(SERVICE_CATEGORIES, rs.getString("Category")) %></select></label>
+          <label class="wide">Service type <select name="preset" required>
+            <% for (String p : SERVICE_PRESETS) { %><option value="<%= p %>" <%= presetCategory(p).equals(rs.getString("Category")) && presetMinutes(p) == rs.getInt("DurationMinutes") ? "selected" : "" %>><%= esc(presetLabel(p)) %></option><% } %>
+          </select></label>
           <label>Price ($) <input name="price" type="number" min="0" step="0.01" value="<%= rs.getBigDecimal("Price") %>" required></label>
-          <label>Duration (minutes) <input name="duration" type="number" min="1" value="<%= rs.getInt("DurationMinutes") %>" required></label>
           <label>Capacity <input name="capacity" type="number" min="1" value="<%= rs.getInt("Capacity") %>" required></label>
           <label class="check"><input type="checkbox" name="active" <%= available ? "checked" : "" %>> Available to book</label>
-          <label class="wide">Description <textarea name="description" maxlength="255"><%= esc(rs.getString("Description")) %></textarea></label>
           <div class="wide"><button class="btn btn-primary" type="submit">Save</button></div>
         </form>
       </details>

@@ -51,10 +51,13 @@
     List<String[]> reviews = new ArrayList<>();
     int reviewCount = 0;
     double ratingSum = 0, tipsTotal = 0;
+    String businessName = null;
     String listError = null;
     try (Connection c = openConnection(application)) {
         String servicesSql = "(SELECT GROUP_CONCAT(sv.ServiceName SEPARATOR ', ') FROM booking_service bs " +
                              "JOIN service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=b.BookingID)";
+        String bookingTypeSql = "(SELECT GROUP_CONCAT(DISTINCT sv.Category SEPARATOR ', ') FROM booking_service bs " +
+                                "JOIN service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=b.BookingID)";
         if (!sitterUser) {
             try (PreparedStatement p = c.prepareStatement(
                     "SELECT b.BookingID, b.StartDateTime, st.BusinessName, " + servicesSql + " AS Services " +
@@ -72,7 +75,7 @@
         }
         try (PreparedStatement p = c.prepareStatement(
                 "SELECT rv.BookingID, rv.Rating, rv.`Comment`, rv.TipAmount, rv.ReviewDate, " +
-                (sitterUser ? "cu.FullName" : "st.BusinessName") + " AS Other, " + servicesSql + " AS Services " +
+                "cu.FullName AS OwnerName, st.BusinessName, " + servicesSql + " AS Services, " + bookingTypeSql + " AS BookingType " +
                 "FROM review rv JOIN booking b ON b.BookingID=rv.BookingID " +
                 "JOIN `user` cu ON cu.UserID=b.ClientID JOIN sitter st ON st.UserID=b.SitterID " +
                 "WHERE b." + (sitterUser ? "SitterID" : "ClientID") + "=? ORDER BY rv.ReviewID DESC")) {
@@ -82,10 +85,12 @@
                     reviewCount++;
                     ratingSum += r.getInt("Rating");
                     tipsTotal += r.getDouble("TipAmount");
+                    if (businessName == null) businessName = r.getString("BusinessName");
                     reviews.add(new String[]{
                         String.valueOf(r.getInt("BookingID")), String.valueOf(r.getInt("Rating")),
                         r.getString("Comment"), String.format("%.2f", r.getDouble("TipAmount")),
-                        r.getString("ReviewDate"), r.getString("Other"), r.getString("Services") });
+                        r.getString("ReviewDate"), r.getString("OwnerName"), r.getString("BusinessName"),
+                        r.getString("Services"), r.getString("BookingType") });
                 }
             }
         }
@@ -155,12 +160,13 @@
   </section>
 <% } %>
 
-  <h2 class="section-title"><%= sitterUser ? "Reviews received" : "Reviews I wrote" %></h2>
+  <h2 class="section-title"><%= sitterUser ? "Reviews received for " + (businessName == null ? "my business" : esc(businessName)) : "Reviews I wrote" %></h2>
   <div class="cards">
     <% for (String[] rv : reviews) { %>
     <article class="card">
-      <h3>Booking #<%= esc(rv[0]) %> · <%= esc(rv[6]) %> <span class="chip chip-completed"><%= stars(Integer.parseInt(rv[1])) %></span></h3>
-      <p class="card-meta"><%= sitterUser ? "From " : "For " %><%= esc(rv[5]) %> · <%= esc(rv[4]) %> · Tip: $<%= rv[3] %></p>
+      <h3>Booking #<%= esc(rv[0]) %> · <%= esc(rv[7]) %> <span class="chip chip-completed"><%= stars(Integer.parseInt(rv[1])) %></span></h3>
+      <p class="card-meta"><%= sitterUser ? "From " : "By " %><%= esc(rv[5]) %> · For <strong><%= esc(rv[6]) %></strong> · <%= esc(rv[4]) %> · Tip: $<%= rv[3] %></p>
+      <p class="card-meta">Booking type: <%= esc(label(rv[8])) %> · Service: <%= esc(rv[7]) %></p>
       <% if (rv[2] != null) { %><p><%= esc(rv[2]) %></p><% } %>
     </article>
     <% } %>

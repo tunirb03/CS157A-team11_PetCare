@@ -21,6 +21,9 @@
     String fromText = text(request.getParameter("from")), toText = text(request.getParameter("to"));
     String category = pick(request.getParameter("category"), SERVICE_CATEGORIES);
     String status = pick(request.getParameter("status"), BOOKING_STATUSES);
+    String reportType = request.getParameter("type");
+    if (!"revenue".equals(reportType) && !"bookings".equals(reportType)) reportType = "all";
+    boolean showRevenue = !"bookings".equals(reportType), showBookings = !"revenue".equals(reportType);
     java.time.LocalDate fromDate = null, toDate = null;
     try {
         if (fromText != null) fromDate = java.time.LocalDate.parse(fromText);
@@ -139,6 +142,13 @@
       <label>Booking status
         <select name="status"><option value="">All statuses</option><%= options(BOOKING_STATUSES, status) %></select>
       </label>
+      <label>Report type
+        <select name="type">
+          <option value="all" <%= "all".equals(reportType) ? "selected" : "" %>>Full report</option>
+          <option value="revenue" <%= "revenue".equals(reportType) ? "selected" : "" %>>Revenue and payments</option>
+          <option value="bookings" <%= "bookings".equals(reportType) ? "selected" : "" %>>Bookings and services</option>
+        </select>
+      </label>
       <div class="wide">
         <button class="btn btn-primary" type="submit">Run report</button>
         <a class="btn btn-outline" href="reports.jsp">Clear filters</a>
@@ -156,6 +166,7 @@
     <article class="card"><h3>Refunded</h3><p><strong>$<%= money(refunded) %></strong></p><p class="card-meta">Payments refunded</p></article>
   </div>
 
+<% if (showBookings) { %>
   <h2 class="section-title">Bookings by status</h2>
   <% if (byStatus.isEmpty()) { %><p class="muted">No bookings match these filters.</p><% } else { %>
   <div class="data-wrap" tabindex="0" aria-label="Bookings by status">
@@ -185,6 +196,7 @@
   </div>
   <% } %>
 
+<% } if (showRevenue) { %>
   <h2 class="section-title">Payment history</h2>
   <% if (payments.isEmpty()) { %><p class="muted">No payments match these filters.</p><% } else { %>
   <div class="data-wrap" tabindex="0" aria-label="Payment history">
@@ -204,6 +216,7 @@
   <p class="hint">Showing up to 50 of the newest payments.</p>
   <% } %>
 
+<% } if (showBookings) { %>
   <h2 class="section-title">Booking history</h2>
   <% if (bookingRows.isEmpty()) { %><p class="muted">No bookings match these filters.</p><% } else { %>
   <div class="data-wrap" tabindex="0" aria-label="Booking history">
@@ -223,6 +236,7 @@
   </div>
   <p class="hint">Showing up to 50 of the newest bookings.</p>
   <% } %>
+<% } %>
 <% } %>
 </main>
 </div>

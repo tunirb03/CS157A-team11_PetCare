@@ -182,7 +182,7 @@ a { color: var(--brown); }
 
 label { display: block; font-weight: 700; margin: 14px 0 6px; }
 
-input[type="text"], input[type="email"], input[type="password"] {
+input[type="text"], input[type="email"], input[type="password"], input[type="tel"], textarea {
   width: 100%;
   padding: 11px 14px;
   font: inherit;
@@ -191,7 +191,8 @@ input[type="text"], input[type="email"], input[type="password"] {
   border: 2px solid #E6D6AE;
   border-radius: 12px;
 }
-input:focus { outline: none; border-color: var(--ochre); box-shadow: 0 0 0 3px rgba(244,197,66,.45); }
+input:focus, textarea:focus { outline: none; border-color: var(--ochre); box-shadow: 0 0 0 3px rgba(244,197,66,.45); }
+textarea { min-height: 84px; resize: vertical; }
 
 .switch { margin: 18px 0 0; text-align: center; color: var(--muted); }
 

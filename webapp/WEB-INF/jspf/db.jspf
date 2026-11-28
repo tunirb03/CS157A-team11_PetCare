@@ -134,6 +134,21 @@
         return isLoggedIn(session) && "sitter".equals(session.getAttribute("role"));
     }
 
+    // A sitter can suspend a client while that client is still logged in, so write actions check the account again.
+    private boolean accountActive(Connection c, int userId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT AccountStatus FROM `User` WHERE UserID=?")) {
+            ps.setInt(1, userId);
+            try (ResultSet r = ps.executeQuery()) { return r.next() && "ACTIVE".equals(r.getString(1)); }
+        }
+    }
+
+    // PetCare Manager is a solo business: there is exactly one sitter account.
+    private boolean sitterExists(Connection c) throws SQLException {
+        try (Statement st = c.createStatement(); ResultSet r = st.executeQuery("SELECT COUNT(*) FROM Sitter")) {
+            return r.next() && r.getInt(1) > 0;
+        }
+    }
+
     private static final String[] SERVICE_CATEGORIES = {"WALKING", "BOARDING", "DAYCARE", "HOUSE_SITTING"};
     private static final String[] BOOKING_STATUSES = {"REQUESTED", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "CANCELLED", "DECLINED"};
     private static final String[] PAYMENT_METHODS = {"CASH", "CREDIT_CARD", "VENMO", "ZELLE"};

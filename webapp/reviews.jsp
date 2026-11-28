@@ -22,6 +22,7 @@
         String comment = text(request.getParameter("comment"));
         double tip = doubleParam(request.getParameter("tip"), 0);
         try (Connection c = openConnection(application)) {
+            if (!accountActive(c, userId)) throw new Exception("This account is suspended, so reviews can't be added.");
             if (rating < 1 || rating > 5) throw new Exception("Please pick a rating from 1 to 5.");
             if (Double.isNaN(tip) || tip < 0 || tip > 999999.99) throw new Exception("The tip must be between $0 and $999,999.99.");
             if (comment != null && comment.length() > 500) throw new Exception("Comments can be at most 500 characters.");

@@ -3,6 +3,36 @@
 <%!
     private static final String[] ADDRESS_TYPES = {"HOME", "OTHER"};
 
+    // Which statuses a booking can move to next. Completed, cancelled, and declined are final.
+    private String[] nextStatuses(String current) {
+        if ("REQUESTED".equals(current)) return new String[]{"CONFIRMED", "DECLINED", "CANCELLED"};
+        if ("CONFIRMED".equals(current)) return new String[]{"IN_PROGRESS", "COMPLETED", "CANCELLED"};
+        if ("IN_PROGRESS".equals(current)) return new String[]{"COMPLETED", "CANCELLED"};
+        return new String[0];
+    }
+
+    // The sentence the client sees when the sitter changes a booking
+    private String updateText(String status) {
+        if ("CONFIRMED".equals(status)) return "The sitter confirmed this booking.";
+        if ("DECLINED".equals(status)) return "The sitter declined this booking.";
+        if ("CANCELLED".equals(status)) return "The sitter cancelled this booking.";
+        if ("IN_PROGRESS".equals(status)) return "Care has started.";
+        if ("COMPLETED".equals(status)) return "This booking is completed.";
+        return "The booking status changed.";
+    }
+
+    // "2026-11-14 09:00:00.0" becomes "2026-11-14T09:00" for a date and time box
+    private String localInput(String dbDate) {
+        if (dbDate == null) return "";
+        String t = dbDate.trim().replace(' ', 'T');
+        return t.length() >= 16 ? t.substring(0, 16) : t;
+    }
+
+    // Clients can cancel a confirmed booking until this many hours before it starts
+    private static final int CANCEL_HOURS = 24;
+
+    private String plainTime(java.time.LocalDateTime t) { return t.toString().replace('T', ' '); }
+
     private String keep(jakarta.servlet.http.HttpServletRequest r, boolean on, String name) {
         return on ? esc(r.getParameter(name)) : "";
     }
@@ -29,53 +59,170 @@
             conn = openConnection(application);
             if ("status".equals(action) && sitterUser) {
                 String status = pick(request.getParameter("status"), BOOKING_STATUSES);
+                String reason = text(request.getParameter("reason"));
                 if (status == null) throw new Exception("Please pick a valid status.");
-                try (PreparedStatement ps = conn.prepareStatement("UPDATE Booking SET Status=? WHERE BookingID=? AND SitterID=?")) {
-                    ps.setString(1, status); ps.setInt(2, bookingId); ps.setInt(3, userId);
-                    if (ps.executeUpdate() == 0) throw new Exception("That booking was not found.");
+                if (reason != null && reason.length() > 120) throw new Exception("The reason can be at most 120 characters.");
+                if (("CANCELLED".equals(status) || "DECLINED".equals(status)) && (reason == null || reason.length() < 3))
+                    throw new Exception("Please give a reason for cancelling or declining (at least 3 characters).");
+                String current = null;
+                try (PreparedStatement ps = conn.prepareStatement("SELECT Status FROM Booking WHERE BookingID=? AND SitterID=?")) {
+                    ps.setInt(1, bookingId); ps.setInt(2, userId);
+                    try (ResultSet r = ps.executeQuery()) { if (r.next()) current = r.getString(1); }
                 }
-                audit(conn, userId, auditAction(status), "Marked booking " + bookingId + " as " + status);
-                message = "Booking #" + bookingId + " is now " + label(status).toLowerCase() + ".";
+                if (current == null) throw new Exception("That booking was not found.");
+                if (!Arrays.asList(nextStatuses(current)).contains(status))
+                    throw new Exception("A " + label(current).toLowerCase() + " booking can't be changed to " + label(status).toLowerCase() + ".");
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE Booking SET Status=? WHERE BookingID=? AND SitterID=? AND Status=?")) {
+                    ps.setString(1, status); ps.setInt(2, bookingId); ps.setInt(3, userId); ps.setString(4, current);
+                    if (ps.executeUpdate() == 0) throw new Exception("That booking was just changed. Please try again.");
+                }
+                audit(conn, userId, auditAction(status),
+                      "Booking " + bookingId + ": " + updateText(status) + (reason == null ? "" : " Reason: " + reason));
+                message = "Booking #" + bookingId + " is now " + label(status).toLowerCase() + ". The client will see this update.";
+            } else if ("reschedule".equals(action) && sitterUser) {
+                java.time.LocalDateTime start = parseLocal(request.getParameter("startTime"));
+                java.time.LocalDateTime end = parseLocal(request.getParameter("endTime"));
+                String reason = text(request.getParameter("reason"));
+                if (start == null || end == null) throw new Exception("Please enter a new start and end time.");
+                if (!end.isAfter(start)) throw new Exception("The end time must be after the start time.");
+                if (start.isBefore(java.time.LocalDateTime.now())) throw new Exception("The new start time must be in the future.");
+                if (reason != null && reason.length() > 120) throw new Exception("The reason can be at most 120 characters.");
+                String current = null;
+                try (PreparedStatement ps = conn.prepareStatement("SELECT Status FROM Booking WHERE BookingID=? AND SitterID=?")) {
+                    ps.setInt(1, bookingId); ps.setInt(2, userId);
+                    try (ResultSet r = ps.executeQuery()) { if (r.next()) current = r.getString(1); }
+                }
+                if (current == null) throw new Exception("That booking was not found.");
+                if (!"REQUESTED".equals(current) && !"CONFIRMED".equals(current))
+                    throw new Exception("Only requested or confirmed bookings can be rescheduled.");
+                // The new time must still fit every service's capacity and every pet's other bookings
+                List<Integer> svcIds = new ArrayList<>(), svcCaps = new ArrayList<>();
+                List<String> svcNames = new ArrayList<>();
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT sv.ServiceID, sv.ServiceName, sv.Capacity FROM booking_service bs JOIN Service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=?")) {
+                    ps.setInt(1, bookingId);
+                    try (ResultSet r = ps.executeQuery()) {
+                        while (r.next()) { svcIds.add(r.getInt(1)); svcNames.add(r.getString(2)); svcCaps.add(r.getInt(3)); }
+                    }
+                }
+                for (int i = 0; i < svcIds.size(); i++) {
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "SELECT COUNT(*) FROM Booking b JOIN booking_service bs ON bs.BookingID=b.BookingID " +
+                            "WHERE bs.ServiceID=? AND b.BookingID<>? AND b.Status IN ('REQUESTED','CONFIRMED','IN_PROGRESS') " +
+                            "AND b.StartDateTime < ? AND b.EndDateTime > ?")) {
+                        ps.setInt(1, svcIds.get(i)); ps.setInt(2, bookingId); ps.setObject(3, end); ps.setObject(4, start);
+                        try (ResultSet r = ps.executeQuery()) {
+                            r.next();
+                            if (r.getInt(1) >= svcCaps.get(i)) throw new Exception(svcNames.get(i) + " is fully booked at the new time.");
+                        }
+                    }
+                }
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT p.PetName FROM Booking b JOIN booking_pet bp ON bp.BookingID=b.BookingID JOIN Pet p ON p.PetID=bp.PetID " +
+                        "WHERE bp.PetID IN (SELECT PetID FROM booking_pet WHERE BookingID=?) AND b.BookingID<>? " +
+                        "AND b.Status IN ('REQUESTED','CONFIRMED','IN_PROGRESS') AND b.StartDateTime < ? AND b.EndDateTime > ?")) {
+                    ps.setInt(1, bookingId); ps.setInt(2, bookingId); ps.setObject(3, end); ps.setObject(4, start);
+                    try (ResultSet r = ps.executeQuery()) { if (r.next()) throw new Exception(r.getString(1) + " already has a booking at the new time."); }
+                }
+                try (PreparedStatement ps = conn.prepareStatement("UPDATE Booking SET StartDateTime=?, EndDateTime=? WHERE BookingID=? AND SitterID=?")) {
+                    ps.setObject(1, start); ps.setObject(2, end); ps.setInt(3, bookingId); ps.setInt(4, userId);
+                    ps.executeUpdate();
+                }
+                audit(conn, userId, "RESCHEDULE_BOOKING",
+                      "Booking " + bookingId + ": The sitter moved this booking to " + plainTime(start) + " until " + plainTime(end) + "."
+                      + (reason == null ? "" : " Reason: " + reason));
+                message = "Booking #" + bookingId + " was rescheduled. The client will see this update.";
             } else if ("cancel".equals(action) && !sitterUser) {
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "UPDATE Booking SET Status='CANCELLED' WHERE BookingID=? AND ClientID=? AND Status IN ('REQUESTED','CONFIRMED')")) {
+                        "UPDATE Booking SET Status='CANCELLED' WHERE BookingID=? AND ClientID=? AND " +
+                        "(Status='REQUESTED' OR (Status='CONFIRMED' AND StartDateTime > DATE_ADD(NOW(), INTERVAL " + CANCEL_HOURS + " HOUR)))")) {
                     ps.setInt(1, bookingId); ps.setInt(2, userId);
-                    if (ps.executeUpdate() == 0) throw new Exception("That booking can't be cancelled anymore.");
+                    if (ps.executeUpdate() == 0) throw new Exception("That booking can't be cancelled anymore. Confirmed bookings can be cancelled up to " + CANCEL_HOURS + " hours before they start, so please contact the sitter.");
                 }
                 audit(conn, userId, "CANCEL_BOOKING", "Client cancelled booking " + bookingId);
                 message = "Booking #" + bookingId + " was cancelled.";
+            } else if ("care".equals(action) && !sitterUser) {
+                if (!accountActive(conn, userId)) throw new Exception("This account is suspended.");
+                String st = null;
+                try (PreparedStatement ps = conn.prepareStatement("SELECT Status FROM Booking WHERE BookingID=? AND ClientID=?")) {
+                    ps.setInt(1, bookingId); ps.setInt(2, userId);
+                    try (ResultSet r = ps.executeQuery()) { if (r.next()) st = r.getString(1); }
+                }
+                if (st == null) throw new Exception("That booking was not found.");
+                if (!"REQUESTED".equals(st) && !"CONFIRMED".equals(st) && !"IN_PROGRESS".equals(st))
+                    throw new Exception("Care instructions can only be changed while the booking is open.");
+                List<Integer> bookedPets = new ArrayList<>();
+                try (PreparedStatement ps = conn.prepareStatement("SELECT PetID FROM booking_pet WHERE BookingID=?")) {
+                    ps.setInt(1, bookingId);
+                    try (ResultSet r = ps.executeQuery()) { while (r.next()) bookedPets.add(r.getInt(1)); }
+                }
+                for (int petId : bookedPets) {
+                    String f = text(request.getParameter("feeding_" + petId)), m = text(request.getParameter("medication_" + petId));
+                    String b = text(request.getParameter("behavior_" + petId)), e2 = text(request.getParameter("emergency_" + petId));
+                    for (String v : new String[]{f, m, b, e2})
+                        if (v != null && v.length() > 255) throw new Exception("Each care note can be at most 255 characters.");
+                    if (f == null && m == null && b == null && e2 == null) {
+                        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM care_instruction WHERE BookingID=? AND PetID=?")) {
+                            ps.setInt(1, bookingId); ps.setInt(2, petId); ps.executeUpdate();
+                        }
+                    } else {
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "INSERT INTO care_instruction(BookingID,PetID,FeedingInstructions,MedicationNeeds,BehavioralNotes,EmergencyNotes) VALUES(?,?,?,?,?,?) " +
+                                "ON DUPLICATE KEY UPDATE FeedingInstructions=VALUES(FeedingInstructions), MedicationNeeds=VALUES(MedicationNeeds), " +
+                                "BehavioralNotes=VALUES(BehavioralNotes), EmergencyNotes=VALUES(EmergencyNotes)")) {
+                            ps.setInt(1, bookingId); ps.setInt(2, petId); ps.setString(3, f);
+                            ps.setString(4, m); ps.setString(5, b); ps.setString(6, e2);
+                            ps.executeUpdate();
+                        }
+                    }
+                }
+                audit(conn, userId, "UPDATE_CARE", "Client updated care instructions for booking " + bookingId);
+                message = "Care instructions for booking #" + bookingId + " were saved.";
             } else if ("create".equals(action) && !sitterUser) {
                 createFailed = true;
                 List<Integer> petIds = new ArrayList<>();
                 String[] picked = request.getParameterValues("petId");
                 if (picked != null) for (String p : picked) { int id = intParam(p, 0); if (id > 0 && !petIds.contains(id)) petIds.add(id); }
                 if (petIds.isEmpty()) throw new Exception("Please pick at least one pet.");
-                int serviceId = intParam(request.getParameter("serviceId"), 0);
+                List<Integer> serviceIds = new ArrayList<>();
+                String[] chosenServices = request.getParameterValues("serviceId");
+                if (chosenServices != null) for (String sv : chosenServices) { int sid = intParam(sv, 0); if (sid > 0 && !serviceIds.contains(sid)) serviceIds.add(sid); }
+                if (serviceIds.isEmpty()) throw new Exception("Please pick at least one service.");
                 java.time.LocalDateTime start = parseLocal(request.getParameter("startTime"));
                 java.time.LocalDateTime end = parseLocal(request.getParameter("endTime"));
                 if (start == null || end == null) throw new Exception("Please enter a start and end time.");
                 if (!end.isAfter(start)) throw new Exception("The end time must be after the start time.");
+                if (start.isBefore(java.time.LocalDateTime.now())) throw new Exception("The start time must be in the future.");
+                if (!accountActive(conn, userId)) throw new Exception("This account is suspended, so it can't request bookings.");
                 for (int petId : petIds) {
                     try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM Pet WHERE PetID=? AND OwnerID=?")) {
                         ps.setInt(1, petId); ps.setInt(2, userId);
                         try (ResultSet r = ps.executeQuery()) { if (!r.next()) throw new Exception("Please pick only your own pets."); }
                     }
                 }
-                int sitterId, capacity; java.math.BigDecimal price; String serviceName;
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "SELECT SitterID, Price, Capacity, ServiceName FROM Service WHERE ServiceID=? AND AvailabilityStatus='AVAILABLE'")) {
-                    ps.setInt(1, serviceId);
-                    try (ResultSet r = ps.executeQuery()) {
-                        if (!r.next()) throw new Exception("That service is not available.");
-                        sitterId = r.getInt("SitterID"); price = r.getBigDecimal("Price");
-                        capacity = r.getInt("Capacity"); serviceName = r.getString("ServiceName");
+                int sitterId = 0; String serviceNames = "";
+                List<java.math.BigDecimal> prices = new ArrayList<>();
+                for (int serviceId : serviceIds) {
+                    int serviceSitter, capacity; java.math.BigDecimal price; String serviceName;
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "SELECT SitterID, Price, Capacity, ServiceName FROM Service WHERE ServiceID=? AND AvailabilityStatus='AVAILABLE'")) {
+                        ps.setInt(1, serviceId);
+                        try (ResultSet r = ps.executeQuery()) {
+                            if (!r.next()) throw new Exception("One of the services is not available.");
+                            serviceSitter = r.getInt("SitterID"); price = r.getBigDecimal("Price");
+                            capacity = r.getInt("Capacity"); serviceName = r.getString("ServiceName");
+                        }
                     }
-                }
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "SELECT COUNT(*) FROM Booking b JOIN booking_service bs ON bs.BookingID=b.BookingID " +
-                        "WHERE bs.ServiceID=? AND b.Status IN ('REQUESTED','CONFIRMED','IN_PROGRESS') AND b.StartDateTime < ? AND b.EndDateTime > ?")) {
-                    ps.setInt(1, serviceId); ps.setObject(2, end); ps.setObject(3, start);
-                    try (ResultSet r = ps.executeQuery()) { r.next(); if (r.getInt(1) >= capacity) throw new Exception("That service is fully booked at that time. Try another time."); }
+                    if (sitterId == 0) sitterId = serviceSitter;
+                    else if (sitterId != serviceSitter) throw new Exception("Please pick services from one sitter at a time.");
+                    prices.add(price);
+                    serviceNames += (serviceNames.isEmpty() ? "" : ", ") + serviceName;
+                    try (PreparedStatement ps = conn.prepareStatement(
+                            "SELECT COUNT(*) FROM Booking b JOIN booking_service bs ON bs.BookingID=b.BookingID " +
+                            "WHERE bs.ServiceID=? AND b.Status IN ('REQUESTED','CONFIRMED','IN_PROGRESS') AND b.StartDateTime < ? AND b.EndDateTime > ?")) {
+                        ps.setInt(1, serviceId); ps.setObject(2, end); ps.setObject(3, start);
+                        try (ResultSet r = ps.executeQuery()) { r.next(); if (r.getInt(1) >= capacity) throw new Exception(serviceName + " is fully booked at that time. Try another time."); }
+                    }
                 }
                 for (int petId : petIds) {
                     try (PreparedStatement ps = conn.prepareStatement(
@@ -122,7 +269,7 @@
                     for (int petId : petIds) { ps.setInt(1, newId); ps.setInt(2, petId); ps.executeUpdate(); }
                 }
                 try (PreparedStatement ps = conn.prepareStatement("INSERT INTO booking_service(BookingID,ServiceID,PriceAtBooking) VALUES(?,?,?)")) {
-                    ps.setInt(1, newId); ps.setInt(2, serviceId); ps.setBigDecimal(3, price); ps.executeUpdate();
+                    for (int i = 0; i < serviceIds.size(); i++) { ps.setInt(1, newId); ps.setInt(2, serviceIds.get(i)); ps.setBigDecimal(3, prices.get(i)); ps.executeUpdate(); }
                 }
                 String feeding = text(request.getParameter("feeding")), medication = text(request.getParameter("medication"));
                 String behavior = text(request.getParameter("behavior")), emergency = text(request.getParameter("emergency"));
@@ -136,7 +283,7 @@
                         }
                     }
                 }
-                audit(conn, userId, "CREATE_BOOKING", "Requested booking " + newId + " for " + serviceName);
+                audit(conn, userId, "CREATE_BOOKING", "Requested booking " + newId + " for " + serviceNames);
                 conn.commit();
                 conn.setAutoCommit(true);
                 createFailed = false;
@@ -150,6 +297,27 @@
         }
     }
     int preselectService = intParam(request.getParameter("serviceId"), 0);
+
+    // Updates the sitter made to a booking (confirmed, declined, cancelled, rescheduled, ...), newest first
+    Map<Integer, String> latestNote = new HashMap<>();
+    List<String[]> updates = new ArrayList<>();
+    try (Connection c = openConnection(application);
+         PreparedStatement p = c.prepareStatement(
+            "SELECT b.BookingID, a.Description, a.ActionTime FROM audit_log a " +
+            "JOIN Booking b ON a.Description LIKE CONCAT('Booking ', b.BookingID, ': %') AND a.UserID=b.SitterID " +
+            "WHERE a.Action IN ('CONFIRM_BOOKING','DECLINE_BOOKING','CANCEL_BOOKING','UPDATE_BOOKING','RESCHEDULE_BOOKING') AND " +
+            (sitterUser ? "b.SitterID=?" : "b.ClientID=?") + " ORDER BY a.LogID DESC")) {
+        p.setInt(1, userId);
+        try (ResultSet r = p.executeQuery()) {
+            while (r.next()) {
+                int noteBooking = r.getInt(1);
+                String desc = r.getString(2);
+                String noteText = desc.substring(desc.indexOf(": ") + 2);
+                if (!latestNote.containsKey(noteBooking)) latestNote.put(noteBooking, noteText);
+                if (updates.size() < 6) updates.add(new String[]{ String.valueOf(noteBooking), noteText, r.getString(3) });
+            }
+        }
+    } catch (Exception ignored) { }
 %>
 <!DOCTYPE html>
 <html lang="en">
@@ -164,6 +332,16 @@
   <% if (message != null) { %><p class="notice"><%= esc(message) %></p><% } %>
   <% if (error != null) { %><p class="notice notice-error"><%= esc(error) %></p><% } %>
 
+<% if (!sitterUser && !updates.isEmpty()) { %>
+  <section class="panel">
+    <h2>Updates from your sitter</h2>
+    <ul>
+      <% for (String[] u : updates) { %>
+      <li><strong>Booking #<%= esc(u[0]) %></strong> · <%= dt(u[2]) %><br><%= esc(u[1]) %></li>
+      <% } %>
+    </ul>
+  </section>
+<% } %>
 <% if (!sitterUser) {
      List<String[]> myPets = new ArrayList<>(), services = new ArrayList<>(), addresses = new ArrayList<>();
      try (Connection c = openConnection(application)) {
@@ -173,7 +351,7 @@
          }
          try (PreparedStatement p = c.prepareStatement(
                  "SELECT sv.ServiceID, sv.ServiceName, st.BusinessName, sv.Price FROM Service sv JOIN Sitter st ON st.UserID=sv.SitterID " +
-                 "WHERE sv.AvailabilityStatus='AVAILABLE' ORDER BY sv.ServiceName, st.BusinessName");
+                 "WHERE sv.AvailabilityStatus='AVAILABLE' AND sv.SitterID=(SELECT MIN(UserID) FROM Sitter) ORDER BY sv.ServiceName");
               ResultSet r = p.executeQuery()) {
              while (r.next()) services.add(new String[]{r.getString(1), r.getString(2), r.getString(3), String.format("%.2f", r.getDouble(4))});
          }
@@ -182,7 +360,9 @@
              try (ResultSet r = p.executeQuery()) { while (r.next()) addresses.add(new String[]{r.getString(1), r.getString(2), r.getString(3), r.getString(4)}); }
          }
      } catch (Exception e) { %><p class="notice notice-error"><%= esc(e.getMessage()) %></p><% }
-     String keptService = createFailed ? request.getParameter("serviceId") : String.valueOf(preselectService);
+     List<String> keptServices = createFailed && request.getParameterValues("serviceId") != null
+         ? Arrays.asList(request.getParameterValues("serviceId"))
+         : (preselectService > 0 ? Arrays.asList(String.valueOf(preselectService)) : new ArrayList<String>());
      List<String> keptPets = createFailed && request.getParameterValues("petId") != null ? Arrays.asList(request.getParameterValues("petId")) : new ArrayList<String>();
      String keptAddress = createFailed ? request.getParameter("addressId") : null;
 %>
@@ -203,14 +383,15 @@
         </div>
       </fieldset>
 
-      <label class="wide">Service
-        <select name="serviceId" required>
-          <option value="">Choose a service</option>
-          <% for (String[] s : services) { %>
-            <option value="<%= s[0] %>" <%= s[0].equals(keptService) ? "selected" : "" %>><%= esc(s[1]) %> by <%= esc(s[2]) %> ($<%= s[3] %>)</option>
-          <% } %>
-        </select>
-      </label>
+      <fieldset class="wide">
+        <legend>Which services?</legend>
+        <div class="checks">
+        <% for (String[] sv : services) { %>
+          <label class="check"><input type="checkbox" name="serviceId" value="<%= sv[0] %>" data-price="<%= sv[3] %>" <%= keptServices.contains(sv[0]) ? "checked" : "" %>> <%= esc(sv[1]) %> <span class="muted">($<%= sv[3] %>)</span></label>
+        <% } %>
+        </div>
+        <p class="hint">Pick services from one sitter. <strong id="estimate">Estimated price: $0.00</strong></p>
+      </fieldset>
       <label>Start <input name="startTime" type="datetime-local" value="<%= keep(request, createFailed, "startTime") %>" required></label>
       <label>End <input name="endTime" type="datetime-local" value="<%= keep(request, createFailed, "endTime") %>" required></label>
 
@@ -245,6 +426,19 @@
       </fieldset>
 
       <div class="wide"><button class="btn btn-primary" type="submit">Request booking</button></div>
+      <script>
+        (function () {
+          var boxes = document.querySelectorAll('input[name="serviceId"]');
+          var out = document.getElementById('estimate');
+          function update() {
+            var total = 0;
+            boxes.forEach(function (b) { if (b.checked) total += parseFloat(b.getAttribute('data-price')) || 0; });
+            out.textContent = 'Estimated price: $' + total.toFixed(2);
+          }
+          boxes.forEach(function (b) { b.addEventListener('change', update); });
+          update();
+        })();
+      </script>
     </form>
   <% } %>
   </section>
@@ -254,6 +448,7 @@
   <div class="cards">
 <%
     Map<Integer, List<String[]>> care = new HashMap<>();
+    Map<Integer, List<String[]>> bookedPetNotes = new HashMap<>();   // client edit form: petId, name, feeding, medication, behavior, emergency
     String careSql = "SELECT ci.BookingID, p.PetName, ci.FeedingInstructions, ci.MedicationNeeds, ci.BehavioralNotes, ci.EmergencyNotes " +
         "FROM care_instruction ci JOIN Pet p ON p.PetID=ci.PetID JOIN Booking b ON b.BookingID=ci.BookingID " +
         "WHERE " + (sitterUser ? "b.SitterID=?" : "b.ClientID=?") + " ORDER BY p.PetName";
@@ -280,6 +475,19 @@
                     .add(new String[]{r.getString(2), r.getString(3), r.getString(4), r.getString(5), r.getString(6)});
             }
         }
+        if (!sitterUser) {
+            try (PreparedStatement p = c.prepareStatement(
+                    "SELECT bp.BookingID, p.PetID, p.PetName, ci.FeedingInstructions, ci.MedicationNeeds, ci.BehavioralNotes, ci.EmergencyNotes " +
+                    "FROM booking_pet bp JOIN Booking b ON b.BookingID=bp.BookingID JOIN Pet p ON p.PetID=bp.PetID " +
+                    "LEFT JOIN care_instruction ci ON ci.BookingID=bp.BookingID AND ci.PetID=bp.PetID " +
+                    "WHERE b.ClientID=? ORDER BY p.PetName")) {
+                p.setInt(1, userId);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) bookedPetNotes.computeIfAbsent(r.getInt(1), k -> new ArrayList<>())
+                        .add(new String[]{String.valueOf(r.getInt(2)), r.getString(3), r.getString(4), r.getString(5), r.getString(6), r.getString(7)});
+                }
+            }
+        }
         try (PreparedStatement p = c.prepareStatement(listSql)) {
             p.setInt(1, userId);
             try (ResultSet r = p.executeQuery()) {
@@ -299,6 +507,7 @@
         Address: <%= esc(r.getString("Street")) %>, <%= esc(r.getString("City")) %>, <%= esc(r.getString("State")) %> <%= esc(r.getString("ZipCode")) %><br>
         Service price: $<%= String.format("%.2f", r.getDouble("Total")) %> · Payment: <%= r.getString("PaymentStatus") == null ? "not recorded yet" : esc(label(r.getString("PaymentStatus"))) %>
       </p>
+      <% if (latestNote.containsKey(id)) { %><p class="card-meta">Latest update: <%= esc(latestNote.get(id)) %></p><% } %>
       <% if (care.containsKey(id)) { %>
       <details>
         <summary>Care instructions</summary>
@@ -312,20 +521,57 @@
       </details>
       <% } %>
 
-      <% if (sitterUser) { %>
+      <% if (sitterUser) { String[] nextOptions = nextStatuses(status); %>
+      <% if (nextOptions.length > 0) { %>
       <form method="post" class="card-actions inline-form">
         <input type="hidden" name="action" value="status">
         <input type="hidden" name="bookingId" value="<%= id %>">
-        <label class="sr-only" for="status-<%= id %>">Status</label>
-        <select id="status-<%= id %>" name="status"><%= options(BOOKING_STATUSES, status) %></select>
+        <label class="sr-only" for="status-<%= id %>">New status</label>
+        <select id="status-<%= id %>" name="status" required><option value="">Change status to...</option><%= options(nextOptions, null) %></select>
+        <label class="sr-only" for="reason-<%= id %>">Reason</label>
+        <input id="reason-<%= id %>" type="text" name="reason" maxlength="120" placeholder="Reason (needed to cancel or decline)">
         <button class="btn btn-primary btn-small" type="submit">Update status</button>
       </form>
-      <% } else if ("REQUESTED".equals(status) || "CONFIRMED".equals(status)) { %>
+      <% } else { %>
+      <p class="muted">This booking is final, so its status can't change.</p>
+      <% } %>
+      <% if ("REQUESTED".equals(status) || "CONFIRMED".equals(status)) { %>
+      <details>
+        <summary>Reschedule</summary>
+        <form method="post" class="form-grid">
+          <input type="hidden" name="action" value="reschedule">
+          <input type="hidden" name="bookingId" value="<%= id %>">
+          <label>New start <input type="datetime-local" name="startTime" value="<%= localInput(r.getString("StartDateTime")) %>" required></label>
+          <label>New end <input type="datetime-local" name="endTime" value="<%= localInput(r.getString("EndDateTime")) %>" required></label>
+          <label class="wide">Reason (optional) <input type="text" name="reason" maxlength="120"></label>
+          <div class="wide"><button class="btn btn-outline btn-small" type="submit">Save new time</button></div>
+        </form>
+      </details>
+      <% } %>
+      <% } else if ("REQUESTED".equals(status) || "CONFIRMED".equals(status) || "IN_PROGRESS".equals(status)) { %>
+      <details>
+        <summary>Edit care instructions</summary>
+        <form method="post" class="form-grid">
+          <input type="hidden" name="action" value="care">
+          <input type="hidden" name="bookingId" value="<%= id %>">
+          <% for (String[] pn : bookedPetNotes.getOrDefault(id, new ArrayList<String[]>())) { %>
+          <p class="wide"><strong><%= esc(pn[1]) %></strong></p>
+          <label>Feeding <textarea name="feeding_<%= esc(pn[0]) %>" maxlength="255"><%= esc(pn[2]) %></textarea></label>
+          <label>Medication <textarea name="medication_<%= esc(pn[0]) %>" maxlength="255"><%= esc(pn[3]) %></textarea></label>
+          <label>Behavior <textarea name="behavior_<%= esc(pn[0]) %>" maxlength="255"><%= esc(pn[4]) %></textarea></label>
+          <label>Emergency <textarea name="emergency_<%= esc(pn[0]) %>" maxlength="255"><%= esc(pn[5]) %></textarea></label>
+          <% } %>
+          <div class="wide"><button class="btn btn-outline btn-small" type="submit">Save care instructions</button></div>
+        </form>
+      </details>
+      <% if (!"IN_PROGRESS".equals(status)) { %>
       <form method="post" class="card-actions" onsubmit="return confirm('Cancel booking #<%= id %>?');">
         <input type="hidden" name="action" value="cancel">
         <input type="hidden" name="bookingId" value="<%= id %>">
         <button class="btn btn-outline btn-small" type="submit">Cancel booking</button>
+        <% if ("CONFIRMED".equals(status)) { %><span class="muted"> Confirmed bookings can be cancelled up to <%= CANCEL_HOURS %> hours before they start.</span><% } %>
       </form>
+      <% } %>
       <% } else if ("COMPLETED".equals(status)) { %>
       <div class="card-actions"><a class="btn btn-outline btn-small" href="reviews.jsp">Review this booking</a></div>
       <% } %>

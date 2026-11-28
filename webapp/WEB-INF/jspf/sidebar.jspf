@@ -4,6 +4,7 @@
     <p class="nav-title">Navigation</p>
     <ul>
       <li><a href="dashboard.jsp">Dashboard</a></li>
+      <li><a href="calendar.jsp">Calendar</a></li>
       <% if (isSitter(session)) { %>
         <li><a href="services.jsp">Manage services</a></li>
         <li><a href="bookings.jsp">Manage bookings</a></li>

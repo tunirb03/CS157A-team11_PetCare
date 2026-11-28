@@ -125,7 +125,9 @@
         try (PreparedStatement p = c.prepareStatement(
                 "SELECT b.BookingID, bp.PetID, p.PetName, b.Status, b.StartDateTime, b.EndDateTime, " +
                 (sitterUser ? "cu.FullName" : "st.BusinessName") + " AS Other, " + servicesSql + " AS Services, " +
-                "dp.EventTime AS DropOff, pu.EventTime AS PickUp " +
+                "dp.EventTime AS DropOff, pu.EventTime AS PickUp, " +
+                "(SELECT SUM(bs2.PriceAtBooking) FROM booking_service bs2 WHERE bs2.BookingID=b.BookingID) AS Total, " +
+                "(SELECT pm.PaymentStatus FROM payment pm WHERE pm.BookingID=b.BookingID) AS PaymentStatus " +
                 "FROM booking_pet bp JOIN booking b ON b.BookingID=bp.BookingID JOIN pet p ON p.PetID=bp.PetID " +
                 "JOIN `user` cu ON cu.UserID=b.ClientID JOIN sitter st ON st.UserID=b.SitterID " +
                 "LEFT JOIN care_event dp ON dp.BookingID=bp.BookingID AND dp.PetID=bp.PetID AND dp.EventType='DROP_OFF' " +
@@ -137,7 +139,8 @@
                 while (r.next()) rows.add(new String[]{
                     String.valueOf(r.getInt("BookingID")), String.valueOf(r.getInt("PetID")), r.getString("PetName"),
                     r.getString("Status"), r.getString("StartDateTime"), r.getString("EndDateTime"),
-                    r.getString("Other"), r.getString("Services"), r.getString("DropOff"), r.getString("PickUp") });
+                    r.getString("Other"), r.getString("Services"), r.getString("DropOff"), r.getString("PickUp"),
+                    String.format("%.2f", r.getDouble("Total")), r.getString("PaymentStatus") });
             }
         }
     } catch (Exception e) { listError = e.getMessage(); }
@@ -188,6 +191,8 @@
   <div class="cards">
     <% for (String[] r : rows) {
          java.time.LocalDateTime dropOff = fromDb(r[8]), pickUp = fromDb(r[9]);
+         java.time.LocalDateTime bookedStart = fromDb(r[4]), bookedEnd = fromDb(r[5]);
+         String bookedText = bookedStart != null && bookedEnd != null ? duration(java.time.Duration.between(bookedStart, bookedEnd).toMinutes()) : "";
          String chip = chipClass(r[3]); %>
     <article class="card">
       <h3>Booking #<%= esc(r[0]) %> · <%= esc(r[2]) %> <span class="chip <%= chip == null ? "" : chip %>"><%= esc(label(r[3])) %></span></h3>
@@ -210,7 +215,9 @@
       </form>
       <% } %>
       <% if (dropOff != null && pickUp != null) { %>
-      <p class="card-meta">Actual care time: <strong><%= esc(duration(java.time.Duration.between(dropOff, pickUp).toMinutes())) %></strong></p>
+      <p class="card-meta">Actual care time: <strong><%= esc(duration(java.time.Duration.between(dropOff, pickUp).toMinutes())) %></strong> · Booked care time: <%= esc(bookedText) %></p>
+      <p class="card-meta">Invoice: <strong>$<%= esc(r[10]) %></strong> · Payment: <%= r[11] == null ? "not recorded yet" : esc(label(r[11])) %></p>
+      <div class="card-actions"><a class="btn btn-outline btn-small" href="payments.jsp?booking=<%= esc(r[0]) %>">Update the invoice or payment</a></div>
       <% } else if (dropOff != null) { %>
       <p class="muted">The pet is still in care.</p>
       <% } %>

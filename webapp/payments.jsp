@@ -6,15 +6,18 @@
     boolean sitterUser = isSitter(session);
     String message = null, error = null;
     String ownColumn = sitterUser ? "SitterID" : "ClientID";
+    int preBooking = intParam(request.getParameter("booking"), 0);   // opened from a link, e.g. from the drop-off page
 
     if ("POST".equalsIgnoreCase(request.getMethod())) {
         int bookingId = intParam(request.getParameter("bookingId"), 0);
         String method = pick(request.getParameter("method"), PAYMENT_METHODS);
         String status = pick(request.getParameter("status"), PAYMENT_STATUSES);
         double amount = doubleParam(request.getParameter("amount"), -1);
+        java.time.LocalDateTime paidOn = parseLocal(request.getParameter("paidOn"));
         try (Connection c = openConnection(application)) {
             if (method == null || status == null || amount < 0) throw new Exception("Please pick a booking, a method, a status, and an amount of 0 or more.");
             if (amount > 999999.99) throw new Exception("The amount is too large. The maximum is $999,999.99.");
+            if (paidOn != null && paidOn.isAfter(java.time.LocalDateTime.now().plusMinutes(5))) throw new Exception("The payment date can't be in the future.");
             try (PreparedStatement p = c.prepareStatement("SELECT Status FROM Booking WHERE BookingID=? AND " + ownColumn + "=?")) {
                 p.setInt(1, bookingId); p.setInt(2, userId);
                 try (ResultSet r = p.executeQuery()) {
@@ -24,14 +27,28 @@
                         throw new Exception("Payments can be recorded after the sitter confirms the booking.");
                 }
             }
+            // Status rules: only the sitter records refunds or changes a payment after it is paid,
+            // a refund needs an earlier paid payment, and a refunded payment is final.
+            String existing = null;
+            try (PreparedStatement p = c.prepareStatement("SELECT PaymentStatus FROM Payment WHERE BookingID=?")) {
+                p.setInt(1, bookingId);
+                try (ResultSet r = p.executeQuery()) { if (r.next()) existing = r.getString(1); }
+            }
+            if ("REFUNDED".equals(existing)) throw new Exception("This payment was refunded, so it can't be changed.");
+            if (!sitterUser && "REFUNDED".equals(status)) throw new Exception("Only the sitter can record a refund.");
+            if (!sitterUser && "PAID".equals(existing)) throw new Exception("The sitter already marked this payment as paid. Ask the sitter to change it.");
+            if ("REFUNDED".equals(status) && !"PAID".equals(existing)) throw new Exception("Only a payment that was marked paid can be refunded.");
             try (PreparedStatement p = c.prepareStatement(
-                    "INSERT INTO Payment(BookingID,Amount,PaymentMethod,PaymentStatus,PaymentTime) VALUES(?,?,?,?,IF(?='PENDING',NULL,NOW())) " +
+                    "INSERT INTO Payment(BookingID,Amount,PaymentMethod,PaymentStatus,PaymentTime) VALUES(?,?,?,?,?) " +
                     "ON DUPLICATE KEY UPDATE Amount=VALUES(Amount), PaymentMethod=VALUES(PaymentMethod), " +
                     "PaymentStatus=VALUES(PaymentStatus), PaymentTime=VALUES(PaymentTime)")) {
-                p.setInt(1, bookingId); p.setDouble(2, amount); p.setString(3, method); p.setString(4, status); p.setString(5, status);
+                p.setInt(1, bookingId); p.setDouble(2, amount); p.setString(3, method); p.setString(4, status);
+                if ("PENDING".equals(status)) p.setNull(5, Types.TIMESTAMP);
+                else p.setObject(5, paidOn != null ? paidOn : java.time.LocalDateTime.now());
                 p.executeUpdate();
             }
-            audit(c, userId, "RECORD_PAYMENT", "Booking " + bookingId + ": " + method + " $" + String.format("%.2f", amount) + " " + status);
+            audit(c, userId, "REFUNDED".equals(status) ? "REFUND_PAYMENT" : "RECORD_PAYMENT",
+                  "Booking " + bookingId + ": " + method + " $" + String.format("%.2f", amount) + " " + status);
             message = "Payment for booking #" + bookingId + " saved.";
         } catch (Exception e) { error = e.getMessage(); }
     }
@@ -93,7 +110,7 @@
         p.setInt(1, userId);
         try (ResultSet r = p.executeQuery()) {
             while (r.next()) { %>
-          <option value="<%= r.getInt("BookingID") %>" data-total="<%= String.format("%.2f", r.getDouble("Total")) %>">#<%= r.getInt("BookingID") %> · <%= esc(r.getString("Services")) %> · <%= dt(r.getString("StartDateTime")) %> · <%= esc(label(r.getString("Status"))) %><%= r.getString("PaymentStatus") == null ? "" : " (payment: " + label(r.getString("PaymentStatus")).toLowerCase() + ")" %></option>
+          <option value="<%= r.getInt("BookingID") %>" <%= r.getInt("BookingID") == preBooking ? "selected" : "" %> data-total="<%= String.format("%.2f", r.getDouble("Total")) %>">#<%= r.getInt("BookingID") %> · <%= esc(r.getString("Services")) %> · <%= dt(r.getString("StartDateTime")) %> · <%= esc(label(r.getString("Status"))) %><%= r.getString("PaymentStatus") == null ? "" : " (payment: " + label(r.getString("PaymentStatus")).toLowerCase() + ")" %></option>
 <% }
         }
     } catch (Exception e) { %><option value="">Could not load bookings</option><% } %>
@@ -101,7 +118,10 @@
       </label>
       <label>Amount ($) <input id="amount" name="amount" type="number" min="0" step="0.01" required></label>
       <label>Method <select name="method"><%= options(PAYMENT_METHODS, null) %></select></label>
-      <label>Status <select name="status"><%= options(PAYMENT_STATUSES, null) %></select></label>
+      <label>Status <select name="status"><%= options(sitterUser ? PAYMENT_STATUSES : new String[]{"PENDING", "PAID"}, null) %></select></label>
+      <label>Payment date (optional) <input type="datetime-local" name="paidOn"></label>
+      <% if (!sitterUser) { %><div class="wide"><p class="hint">Once the sitter marks a payment as paid, only the sitter can change it or record a refund.</p></div><% } %>
+      <div class="wide"><p class="hint">Leave the payment date blank to use the current time. A pending payment has no date.</p></div>
       <div class="wide"><p class="hint">Choosing a booking fills in its service price. Change the amount if the final total is different, for example for several nights.</p></div>
       <div class="wide"><button class="btn btn-primary" type="submit">Save payment</button></div>
     </form>
@@ -109,6 +129,7 @@
       (function () {
         var sel = document.querySelector('select[name="bookingId"]');
         var amt = document.getElementById('amount');
+        if (sel.value) { var first = sel.options[sel.selectedIndex]; if (first && first.getAttribute('data-total')) amt.value = first.getAttribute('data-total'); }
         sel.addEventListener('change', function () {
           var opt = sel.options[sel.selectedIndex];
           if (opt && opt.getAttribute('data-total')) amt.value = opt.getAttribute('data-total');

@@ -1,5 +1,9 @@
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
+<%@ include file="/WEB-INF/jspf/db.jspf" %>
 <%
+    // Only one sitter account exists (a solo business), so new sitters can't sign up once it is created.
+    boolean sitterExists = false;
+    try (Connection c = openConnection(application)) { sitterExists = sitterExists(c); } catch (Exception ignored) { }
     boolean login = "login".equals(request.getParameter("mode"));
     String mode = login ? "login" : "start";
     String action = login ? "Log in here!" : "Get started here!";
@@ -27,7 +31,12 @@
     <section class="choice choice-sitter">
       <img class="pet pet-cat" src="assets/img/cat.png" alt="A black cartoon cat knocking over a coffee cup">
       <h2>Wanna take care of pets?</h2>
+      <% if (sitterExists && !login) { %>
+      <p>The sitter account already exists.</p>
+      <a class="btn btn-primary" href="account.jsp?mode=login&amp;role=sitter">Sitter log in</a>
+      <% } else { %>
       <a class="btn btn-primary" href="account.jsp?mode=<%= mode %>&amp;role=sitter"><%= action %></a>
+      <% } %>
     </section>
   </div>
 </main>

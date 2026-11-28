@@ -19,11 +19,11 @@ PetCare Manager is a web app for a small pet-sitting business. Pet owners can sa
 
 | # | Requirement | What the app does | Page |
 |---|---|---|---|
-| FR1 | Account management | Users sign up and log in as either a pet owner or a pet sitter. Passwords are stored as salted PBKDF2 hashes. | `start.jsp`, `account.jsp` |
+| FR1 | Account management | Users sign up and log in as a pet owner or the pet sitter. This is a solo business, so there is exactly one sitter account and sitter sign-up closes once it exists. Passwords (at least 8 characters) are stored as salted PBKDF2 hashes. Every page except the welcome, start, and account pages needs a login, so services can't be browsed before logging in. Sessions expire after 30 minutes of inactivity. | `start.jsp`, `account.jsp` |
 | FR2 | Pet management | Owners add, edit, and delete their own pets. A pet that has bookings cannot be deleted. | `pets.jsp` |
 | FR3 | Service management | Sitters add and edit services and mark them available or unavailable. Owners browse the available services. | `services.jsp` |
-| FR4 | Booking management | Owners request a booking for one or more pets, with care instructions, and can cancel while it is requested or confirmed. Sitters confirm, decline, start, complete, or cancel bookings. Capacity and double-booking are checked. | `bookings.jsp` |
-| FR5 | Payment management | Owners and sitters record and view payments for their bookings (cash, credit card, Venmo, or Zelle; pending, paid, or refunded). A summary shows the totals. | `payments.jsp` |
+| FR4 | Booking management | Owners request a booking for one or more pets, with care instructions, and can cancel a requested booking any time, or a confirmed booking up to 24 hours before it starts. Owners can edit care instructions for each pet while the booking is open. Sitters confirm, decline, start, complete, or cancel bookings. Capacity and double-booking are checked, and bookings can't start in the past. | `bookings.jsp` |
+| FR5 | Payment management | Owners and sitters record and view payments for their bookings (cash, credit card, Venmo, or Zelle; pending, paid, or refunded). A summary shows the totals. Owners can record pending or paid; only the sitter can record a refund, and only for a paid payment. | `payments.jsp` |
 | FR6 | Review management | After a booking is completed, the owner leaves a 1 to 5 star rating, an optional comment, and an optional tip. The sitter sees the reviews, the average rating, and the tips. | `reviews.jsp` |
 
 Rules built into the pages:
@@ -49,7 +49,11 @@ CS157A-team11_PetCare/
     bookings.jsp         Request and manage bookings (FR4)
     payments.jsp         Record and view payments (FR5)
     reviews.jsp          Leave and view reviews (FR6)
-    table.jsp            Shows the raw rows of one table (logged-in users only)
+    careevents.jsp       Drop-off and pick-up times (sitter records, owner views)
+    clients.jsp          Suspend or reactivate client accounts (sitter only)
+    reports.jsp          Revenue and booking reports (sitter only)
+    calendar.jsp         Monthly calendar of bookings, color-coded by status
+    table.jsp            Shows the raw rows of one table (sitters only, password hashes hidden)
     css/ js/ assets/     Styles, sound button, images, and music
     META-INF/            db.properties (MySQL connection settings)
     WEB-INF/jspf/        Shared page parts and database code (db.jspf)
@@ -91,22 +95,26 @@ FLUSH PRIVILEGES;
 
 **Option B: Eclipse**
 
-1. Copy everything inside `webapp/` into your project's `src/main/webapp/` folder.
+1. Copy everything inside `webapp/` into your project's `src/main/webapp/` folder (do not leave a second nested `webapp` folder inside it).
 2. Right-click the project > Properties > Targeted Runtimes, check Apache Tomcat, and click Apply.
 3. Right-click the project > Run As > Run on Server.
 4. Open `http://localhost:8080/<your-project-name>/`
 
 ### 4. Make an account
 
-The sample users in `petcare_DB.sql` have placeholder passwords, so they cannot log in. Create a new account in the app instead:
+The sample data has one sitter (Maria Lopez, Pawsitive Care) and 10 pet owners. Two sample accounts can log in (change these passwords before showing the app to anyone):
 
-- Pick **"Own a pet?"** to make a pet owner account.
-- Pick **"Wanna take care of pets?"** to make a pet sitter account.
+| Role | Email | Password |
+|---|---|---|
+| Pet sitter | `maria@pawsitivecare.com` | `PetCareSitter1!` |
+| Pet owner | `emily.carter@gmail.com` | `PetCareOwner1!` |
+
+The other sample owners have placeholder passwords. To make a new owner account, pick **"Own a pet?"**. Sitter sign-up is closed because the sitter account already exists.
 
 ## Try the whole flow
 
-1. Sign up as a **sitter** and add a service on **Manage services**.
-2. Sign up as an **owner** (use a different email, or a second browser or private window), add a pet on **My pets**, then open **Browse services** and click **Book this**.
+1. Log in as the **sitter** (Maria) and add a service on **Manage services**.
+2. Sign up as a new **owner** (or use a second browser or private window), add a pet on **My pets**, then open **Browse services** and click **Book this**.
 3. Back in the sitter account, open **Manage bookings** and set the booking to **Confirmed**, then later to **Completed**.
 4. In either account, open **Payments**, pick the booking, and save a payment.
 5. In the owner account, open **My reviews**, rate the completed booking, and add a tip.

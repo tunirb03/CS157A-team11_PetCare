@@ -1,5 +1,14 @@
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ include file="/WEB-INF/jspf/db.jspf" %>
+<%!
+    // Reads a DATETIME that came back from MySQL as text, like "2026-08-01 09:05:00".
+    // (getTimestamp can shift the time by the time-zone difference, which could move a booking to another day.)
+    private java.time.LocalDateTime fromDb(String s) {
+        if (s == null) return null;
+        try { return java.time.LocalDateTime.parse(s.trim().replace(' ', 'T').replaceAll("\\.\\d+$", "")); }
+        catch (Exception e) { return null; }
+    }
+%>
 <%
     if (!isLoggedIn(session)) { response.sendRedirect("index.jsp"); return; }
     int userId = (Integer) session.getAttribute("userId");
@@ -28,9 +37,11 @@
         p.setObject(3, gridStart.atStartOfDay());
         try (ResultSet r = p.executeQuery()) {
             while (r.next()) {
-                java.time.LocalDate s = r.getTimestamp("StartDateTime").toLocalDateTime().toLocalDate();
-                java.time.LocalDate e = r.getTimestamp("EndDateTime").toLocalDateTime().toLocalDate();
-                String time = r.getTimestamp("StartDateTime").toLocalDateTime().format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US));
+                java.time.LocalDateTime startAt = fromDb(r.getString("StartDateTime")), endAt = fromDb(r.getString("EndDateTime"));
+                if (startAt == null || endAt == null) continue;
+                java.time.LocalDate s = startAt.toLocalDate();
+                java.time.LocalDate e = endAt.toLocalDate();
+                String time = startAt.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US));
                 String text = "#" + r.getInt("BookingID") + " " + r.getString("Other") + " · " + r.getString("Services");
                 for (java.time.LocalDate d = s.isBefore(gridStart) ? gridStart : s; !d.isAfter(e) && !d.isAfter(gridEnd); d = d.plusDays(1))
                     byDay.computeIfAbsent(d, k -> new ArrayList<>()).add(new String[]{ r.getString("Status"), (d.equals(s) ? time + " " : "") + text });

@@ -57,9 +57,14 @@
         int minutes = preset == null ? 0 : presetMinutes(preset);
         int capacity = intParam(request.getParameter("capacity"), 0);
         try (Connection conn = openConnection(application)) {
-            if (name == null || category == null || price < 0 || minutes < 1 || capacity < 1)
-                throw new Exception("Please fill in a name, a category, a price of 0 or more, and a duration and capacity of at least 1.");
+            if (name == null) throw new Exception("Please choose a service type.");
+            if (Double.isNaN(price) || price < 0.01 || price > 999999.99) throw new Exception("Please enter a price between $0.01 and $999,999.99.");
+            if (capacity < 1 || capacity > 50) throw new Exception("Bookings at once must be between 1 and 50.");
             if ("add".equals(action)) {
+                try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM Service WHERE SitterID=? AND Category=? AND DurationMinutes=?")) {
+                    ps.setInt(1, userId); ps.setString(2, category); ps.setInt(3, minutes);
+                    try (ResultSet dup = ps.executeQuery()) { if (dup.next()) throw new Exception("You already offer " + name + ". Use Edit on that service instead."); }
+                }
                 try (PreparedStatement ps = conn.prepareStatement(
                         "INSERT INTO Service(SitterID,ServiceName,Category,Description,Price,DurationMinutes,Capacity) VALUES(?,?,?,?,?,?,?)")) {
                     ps.setInt(1, userId); ps.setString(2, name); ps.setString(3, category);
@@ -73,6 +78,18 @@
                 String editPreset = pick(request.getParameter("preset"), SERVICE_PRESETS);
                 if (editPreset == null) throw new Exception("Please choose a standard service type.");
                 name = presetName(editPreset); category = presetCategory(editPreset); minutes = presetMinutes(editPreset);
+                // Only when the service type is being changed: it must not become a copy of another service
+                String curCategory = null; int curMinutes = 0;
+                try (PreparedStatement ps = conn.prepareStatement("SELECT Category, DurationMinutes FROM Service WHERE ServiceID=? AND SitterID=?")) {
+                    ps.setInt(1, id); ps.setInt(2, userId);
+                    try (ResultSet cur = ps.executeQuery()) { if (cur.next()) { curCategory = cur.getString(1); curMinutes = cur.getInt(2); } }
+                }
+                if (curCategory != null && (!curCategory.equals(category) || curMinutes != minutes)) {
+                    try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM Service WHERE SitterID=? AND Category=? AND DurationMinutes=? AND ServiceID<>?")) {
+                        ps.setInt(1, userId); ps.setString(2, category); ps.setInt(3, minutes); ps.setInt(4, id);
+                        try (ResultSet dup = ps.executeQuery()) { if (dup.next()) throw new Exception("You already offer " + name + " as another service."); }
+                    }
+                }
                 String availability = request.getParameter("active") != null ? "AVAILABLE" : "UNAVAILABLE";
                 try (PreparedStatement ps = conn.prepareStatement(
                         "UPDATE Service SET ServiceName=?,Category=?,Description=?,Price=?,DurationMinutes=?,Capacity=?,AvailabilityStatus=? " +

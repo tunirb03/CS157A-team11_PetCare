@@ -176,7 +176,7 @@ CREATE TABLE `booking_service` (
 
 LOCK TABLES `booking_service` WRITE;
 /*!40000 ALTER TABLE `booking_service` DISABLE KEYS */;
-INSERT INTO `booking_service` VALUES (1,2,60.00),(2,3,40.00),(3,10,28.00),(4,6,70.00),(5,8,90.00),(6,9,55.00),(7,4,30.00),(8,7,45.00),(9,2,65.00),(10,3,40.00);
+INSERT INTO `booking_service` VALUES (1,2,60.00),(2,3,40.00),(3,7,28.00),(4,2,70.00),(5,4,90.00),(6,3,55.00),(7,4,30.00),(8,7,45.00),(9,2,65.00),(10,3,40.00);
 /*!40000 ALTER TABLE `booking_service` ENABLE KEYS */;
 UNLOCK TABLES;
 
@@ -402,7 +402,7 @@ CREATE TABLE `service` (
 
 LOCK TABLES `service` WRITE;
 /*!40000 ALTER TABLE `service` DISABLE KEYS */;
-INSERT INTO `service` VALUES (1,11,'Dog Walk (30 minutes)','WALKING','A 30-minute neighborhood walk with your dog.',25.00,30,3,'AVAILABLE'),(2,11,'Dog Boarding (overnight)','BOARDING','Your pet stays overnight in the sitter''s home, up to 24 hours.',65.00,1440,4,'AVAILABLE'),(3,11,'Dog Walk (60 minutes)','WALKING','A one-hour neighborhood walk for dogs that need extra exercise.',40.00,60,2,'AVAILABLE'),(4,11,'House Sitting (overnight)','HOUSE_SITTING','The sitter stays overnight in your home with your pet, up to 24 hours.',90.00,1440,1,'AVAILABLE'),(5,11,'Dog Walk (30 minutes)','WALKING','A 30-minute neighborhood walk with your dog.',20.00,30,5,'UNAVAILABLE'),(6,11,'Dog Boarding (overnight)','BOARDING','Your pet stays overnight in the sitter''s home, up to 24 hours.',70.00,1440,3,'AVAILABLE'),(7,11,'Dog Daycare (full day)','DAYCARE','Daytime care at the sitter''s home, typically 8am to 5pm.',45.00,540,6,'AVAILABLE'),(8,11,'House Sitting (overnight)','HOUSE_SITTING','The sitter stays overnight in your home with your pet, up to 24 hours.',90.00,1440,1,'AVAILABLE'),(9,11,'Dog Walk (60 minutes)','WALKING','A one-hour neighborhood walk for dogs that need extra exercise.',55.00,60,4,'AVAILABLE'),(10,11,'Dog Daycare (full day)','DAYCARE','Daytime care at the sitter''s home, typically 8am to 5pm.',28.00,540,8,'AVAILABLE');
+INSERT INTO `service` VALUES (1,11,'Dog Walk (30 minutes)','WALKING','A 30-minute neighborhood walk with your dog.',25.00,30,3,'AVAILABLE'),(2,11,'Dog Boarding (overnight)','BOARDING','Your pet stays overnight in the sitter''s home, up to 24 hours.',65.00,1440,4,'AVAILABLE'),(3,11,'Dog Walk (60 minutes)','WALKING','A one-hour neighborhood walk for dogs that need extra exercise.',40.00,60,2,'AVAILABLE'),(4,11,'House Sitting (overnight)','HOUSE_SITTING','The sitter stays overnight in your home with your pet, up to 24 hours.',90.00,1440,1,'AVAILABLE'),(7,11,'Dog Daycare (full day)','DAYCARE','Daytime care at the sitter''s home, typically 8am to 5pm.',45.00,540,6,'AVAILABLE');
 /*!40000 ALTER TABLE `service` ENABLE KEYS */;
 UNLOCK TABLES;
 

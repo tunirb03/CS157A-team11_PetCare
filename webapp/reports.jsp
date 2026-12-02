@@ -105,14 +105,15 @@
                     "(SELECT GROUP_CONCAT(sv.ServiceName SEPARATOR ', ') FROM booking_service bs " +
                     "JOIN service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=b.BookingID) AS Services, " +
                     "b.Status, (SELECT SUM(bs2.PriceAtBooking) FROM booking_service bs2 WHERE bs2.BookingID=b.BookingID) AS Total, " +
-                    "pm.PaymentStatus " +
-                    "FROM booking b JOIN `user` cu ON cu.UserID=b.ClientID " +
+                    "pm.PaymentStatus, CONCAT(a.Street, ', ', a.City, ', ', a.State, ' ', a.ZipCode), " + AT_SITTER_SQL + " " +
+                    "FROM booking b JOIN `user` cu ON cu.UserID=b.ClientID JOIN address a ON a.AddressID=b.AddressID " +
                     "LEFT JOIN payment pm ON pm.BookingID=b.BookingID" + w + " ORDER BY b.StartDateTime DESC LIMIT 50")) {
                 bind(p, params, 1);
                 try (ResultSet r = p.executeQuery()) {
                     while (r.next()) bookingRows.add(new String[]{
                         String.valueOf(r.getInt(1)), r.getString(2), r.getString(3), r.getString(4),
-                        r.getString(5), money(r.getDouble(6)), r.getString(7) });
+                        r.getString(5), money(r.getDouble(6)), r.getString(7),
+                        (r.getInt(9) == 1 ? "Sitter's address: " : "Client's address: ") + r.getString(8) });
                 }
             }
         } catch (Exception e) { listError = e.getMessage(); }
@@ -137,7 +138,7 @@
       <label>From date <input type="date" name="from" value="<%= esc(fromText) %>"></label>
       <label>To date <input type="date" name="to" value="<%= esc(toText) %>"></label>
       <label>Service category
-        <select name="category"><option value="">All categories</option><%= options(SERVICE_CATEGORIES, category) %></select>
+        <select name="category"><option value="">All categories</option><% for (String cat : SERVICE_CATEGORIES) { %><option value="<%= cat %>" <%= cat.equals(category) ? "selected" : "" %>><%= esc(categoryLabel(cat)) %></option><% } %></select>
       </label>
       <label>Booking status
         <select name="status"><option value="">All statuses</option><%= options(BOOKING_STATUSES, status) %></select>
@@ -189,7 +190,7 @@
       <thead><tr><th scope="col">Service</th><th scope="col">Category</th><th scope="col">Times booked</th><th scope="col">Billed ($)</th></tr></thead>
       <tbody>
         <% for (String[] r : topServices) { %>
-        <tr><td><%= esc(r[0]) %></td><td><%= esc(label(r[1])) %></td><td><%= esc(r[2]) %></td><td><%= esc(r[3]) %></td></tr>
+        <tr><td><%= esc(r[0]) %></td><td><%= esc(categoryLabel(r[1])) %></td><td><%= esc(r[2]) %></td><td><%= esc(r[3]) %></td></tr>
         <% } %>
       </tbody>
     </table>
@@ -221,11 +222,11 @@
   <% if (bookingRows.isEmpty()) { %><p class="muted">No bookings match these filters.</p><% } else { %>
   <div class="data-wrap" tabindex="0" aria-label="Booking history">
     <table class="data">
-      <thead><tr><th scope="col">Booking</th><th scope="col">Starts</th><th scope="col">Client</th><th scope="col">Services</th><th scope="col">Status</th><th scope="col">Total ($)</th><th scope="col">Payment</th></tr></thead>
+      <thead><tr><th scope="col">Booking</th><th scope="col">Starts</th><th scope="col">Client</th><th scope="col">Services</th><th scope="col">Location</th><th scope="col">Status</th><th scope="col">Total ($)</th><th scope="col">Payment</th></tr></thead>
       <tbody>
         <% for (String[] r : bookingRows) { String chip = chipClass(r[4]); String payChip = chipClass(r[6]); %>
         <tr>
-          <td>#<%= esc(r[0]) %></td><td><%= dt(r[1]) %></td><td><%= esc(r[2]) %></td><td><%= esc(r[3]) %></td>
+          <td>#<%= esc(r[0]) %></td><td><%= dt(r[1]) %></td><td><%= esc(r[2]) %></td><td><%= esc(r[3]) %></td><td><%= esc(r[7]) %></td>
           <td><span class="chip <%= chip == null ? "" : chip %>"><%= esc(label(r[4])) %></span></td>
           <td><%= esc(r[5]) %></td>
           <td><% if (r[6] == null) { %>-<% } else { %><span class="chip <%= payChip == null ? "" : payChip %>"><%= esc(label(r[6])) %></span><% } %></td>

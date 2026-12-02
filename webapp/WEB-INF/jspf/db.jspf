@@ -149,7 +149,153 @@
         }
     }
 
-    private static final String[] SERVICE_CATEGORIES = {"WALKING", "BOARDING", "DAYCARE", "HOUSE_SITTING"};
+    private static final String[] SERVICE_CATEGORIES = {"WALKING", "DROP_IN", "DAYCARE", "BOARDING", "HOUSE_SITTING"};
+
+    // ---- Standard services -------------------------------------------------------------------
+    // Sitters pick one of these presets; they never type a service name or a duration.
+    // DurationMinutes is stored because the schema needs a number, but users only see the text below:
+    //   fixed visits (Dog Walk, Drop-In Visit): the exact length, 30 or 60 minutes
+    //   Daycare: DAYCARE_MAX_MINUTES is only the internal 12-hour limit, shown as "up to 12 hours"
+    //   Boarding / House Sitting: OVERNIGHT_MAX_MINUTES is only the internal 24-hour limit
+    private static final int DAYCARE_MAX_MINUTES = 720;
+    private static final int OVERNIGHT_MAX_MINUTES = 1440;
+    private static final String[] SERVICE_PRESETS = {
+        "WALKING_30", "WALKING_60", "DROP_IN_30", "DROP_IN_60", "DAYCARE", "BOARDING", "HOUSE_SITTING"};
+
+    private String presetCategory(String preset) {
+        if (preset == null) return null;
+        if (preset.startsWith("WALKING")) return "WALKING";
+        if (preset.startsWith("DROP_IN")) return "DROP_IN";
+        return preset;   // DAYCARE, BOARDING, HOUSE_SITTING
+    }
+    private int presetMinutes(String preset) {
+        if ("WALKING_30".equals(preset) || "DROP_IN_30".equals(preset)) return 30;
+        if ("WALKING_60".equals(preset) || "DROP_IN_60".equals(preset)) return 60;
+        if ("DAYCARE".equals(preset)) return DAYCARE_MAX_MINUTES;
+        return OVERNIGHT_MAX_MINUTES;
+    }
+    private String presetFor(String category, int minutes) {
+        for (String p : SERVICE_PRESETS) if (presetCategory(p).equals(category) && presetMinutes(p) == minutes) return p;
+        return null;
+    }
+
+    private boolean isFixedDuration(String category) { return "WALKING".equals(category) || "DROP_IN".equals(category); }
+    private boolean isOvernight(String category) { return "BOARDING".equals(category) || "HOUSE_SITTING".equals(category); }
+
+    // Boarding and Daycare happen at the sitter's address. Dog Walk, Drop-In Visit and House Sitting
+    // happen at the owner's address. (Change this one method if the business rule changes.)
+    private boolean atSitterAddress(String category) { return "BOARDING".equals(category) || "DAYCARE".equals(category); }
+
+    private String categoryLabel(String category) {
+        if ("WALKING".equals(category)) return "Dog Walk";
+        if ("DROP_IN".equals(category)) return "Drop-In Visit";
+        if ("DAYCARE".equals(category)) return "Daycare";
+        if ("BOARDING".equals(category)) return "Boarding";
+        if ("HOUSE_SITTING".equals(category)) return "House Sitting";
+        return label(category);
+    }
+
+    // What users read for the length of a service. Decided from the category AND the stored minutes,
+    // so an old drop-in that was filed under House Sitting is never shown as "overnight".
+    private String durationText(String category, int minutes) {
+        if (isFixedDuration(category)) return minutes + " minutes";
+        if ("DAYCARE".equals(category)) return "up to 12 hours";
+        if (isOvernight(category) && minutes >= OVERNIGHT_MAX_MINUTES) return "overnight, up to 24 hours";
+        return minutes + " minutes";
+    }
+
+    private String serviceTitle(String category, int minutes) {
+        return categoryLabel(category) + " \u2014 " + durationText(category, minutes);
+    }
+
+    private String presetDescription(String preset) {
+        if ("WALKING_30".equals(preset)) return "A 30-minute neighborhood walk with your dog.";
+        if ("WALKING_60".equals(preset)) return "A 60-minute neighborhood walk for dogs that need extra exercise.";
+        if ("DROP_IN_30".equals(preset)) return "A 30-minute visit at your address to feed, play with, and check on your pet.";
+        if ("DROP_IN_60".equals(preset)) return "A 60-minute visit at your address to feed, play with, and check on your pet.";
+        if ("DAYCARE".equals(preset)) return "Daytime care at the sitter's address, up to 12 hours, ending the same day.";
+        if ("BOARDING".equals(preset)) return "Your pet stays overnight at the sitter's address, up to 24 hours.";
+        return "The sitter stays overnight at your address with your pet, up to 24 hours.";
+    }
+
+    // ---- Booking rules -----------------------------------------------------------------------
+    // Returns null when the services and the time window are allowed together, otherwise the message to show.
+    // Rules (also enforced here when JavaScript is off):
+    //   * One service per type. The 30- and 60-minute Dog Walk (or Drop-In) can't be combined.
+    //   * Daycare, Boarding and House Sitting are booked on their own, because each one sets the
+    //     time window and the place. Only one Dog Walk plus one Drop-In Visit can share a booking.
+    //   * Dog Walk / Drop-In Visit: the booking lasts exactly the sum of the chosen lengths.
+    //   * Daycare: up to 12 hours, starting and ending on the same day (never overnight).
+    //   * Boarding / House Sitting: overnight (ends on a later day), up to 24 hours.
+    private String checkBookingRules(List<String> categories, List<Integer> minutes,
+                                     java.time.LocalDateTime start, java.time.LocalDateTime end) {
+        if (categories.isEmpty()) return "Please pick at least one service.";
+        for (int i = 0; i < categories.size(); i++)
+            for (int j = i + 1; j < categories.size(); j++)
+                if (categories.get(i).equals(categories.get(j))) {
+                    String c = categories.get(i);
+                    if (isFixedDuration(c)) return "The 30-minute and 60-minute " + categoryLabel(c) + " options can't be booked together. Please choose one.";
+                    return "Please pick only one " + categoryLabel(c) + " service.";
+                }
+        for (String c : categories)
+            if (!isFixedDuration(c) && categories.size() > 1)
+                return categoryLabel(c) + " has to be booked on its own. Only a Dog Walk and a Drop-In Visit can share one booking.";
+        long actual = java.time.Duration.between(start, end).toMinutes();
+        if (actual <= 0) return "The end time must be after the start time.";
+        String c0 = categories.get(0);
+        if (isFixedDuration(c0)) {
+            long required = 0;
+            for (int m : minutes) required += m;
+            if (actual != required)
+                return (categories.size() == 1 ? "This service" : "These services") + " last exactly " + required
+                     + " minutes. The end time should be " + plainTime(start.plusMinutes(required)) + ".";
+        } else if ("DAYCARE".equals(c0)) {
+            if (!end.toLocalDate().equals(start.toLocalDate())) return "Daycare is a daytime service and has to end on the same day it starts.";
+            if (actual > DAYCARE_MAX_MINUTES) return "Daycare can last up to 12 hours.";
+        } else {   // Boarding, House Sitting
+            if (!end.toLocalDate().isAfter(start.toLocalDate())) return categoryLabel(c0) + " is an overnight service, so it has to end on a later day than it starts.";
+            if (actual > OVERNIGHT_MAX_MINUTES) return categoryLabel(c0) + " can last up to 24 hours. For a longer stay, book each 24 hours separately.";
+        }
+        return null;
+    }
+
+    private String plainTime(java.time.LocalDateTime t) { return t.toString().replace('T', ' '); }
+
+    // A service filed under the wrong category in an older database (a 30-minute drop-in saved as House Sitting)
+    // is treated by what it really is until the migration script has been run.
+    private String effectiveCategory(String category, int minutes) {
+        if ("HOUSE_SITTING".equals(category) && minutes < OVERNIGHT_MAX_MINUTES) return "DROP_IN";
+        return category;
+    }
+
+    // ---- Addresses ---------------------------------------------------------------------------
+    private String addressText(String street, String city, String state, String zip) {
+        return street + ", " + city + ", " + state + " " + zip;
+    }
+
+    // The sitter's own address: the BUSINESS address when there is one, otherwise their first saved address.
+    // Returns {AddressID, Street, City, State, ZipCode}, or null if the sitter has no address at all.
+    private String[] sitterLocation(Connection c, int sitterId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT AddressID, Street, City, State, ZipCode FROM address WHERE UserID=? " +
+                "ORDER BY (AddressType='BUSINESS') DESC, AddressID LIMIT 1")) {
+            ps.setInt(1, sitterId);
+            try (ResultSet r = ps.executeQuery()) {
+                if (!r.next()) return null;
+                return new String[]{String.valueOf(r.getInt(1)), r.getString(2), r.getString(3), r.getString(4), r.getString(5)};
+            }
+        }
+    }
+
+    // SQL for "is this booking held at the sitter's address?" (use inside a query that has booking aliased as b)
+    private static final String AT_SITTER_SQL =
+        "(SELECT COALESCE(MAX(sv9.Category IN ('BOARDING','DAYCARE')),0) FROM booking_service bs9 " +
+        "JOIN service sv9 ON sv9.ServiceID=bs9.ServiceID WHERE bs9.BookingID=b.BookingID)";
+
+    private String locationLabel(boolean atSitter, boolean sitterViewing) {
+        if (atSitter) return sitterViewing ? "Your address (sitter's address)" : "Sitter's address";
+        return sitterViewing ? "Client's address" : "Your address";
+    }
     private static final String[] BOOKING_STATUSES = {"REQUESTED", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "CANCELLED", "DECLINED"};
     private static final String[] PAYMENT_METHODS = {"CASH", "CREDIT_CARD", "VENMO", "ZELLE"};
     private static final String[] PAYMENT_STATUSES = {"PENDING", "PAID", "REFUNDED"};

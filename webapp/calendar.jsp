@@ -28,8 +28,9 @@
     try (Connection c = openConnection(application);
          PreparedStatement p = c.prepareStatement(
             "SELECT b.BookingID, b.Status, b.StartDateTime, b.EndDateTime, " + (sitterUser ? "cu.FullName" : "st.BusinessName") + " AS Other, " +
-            "(SELECT GROUP_CONCAT(sv.ServiceName SEPARATOR ', ') FROM booking_service bs JOIN Service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=b.BookingID) AS Services " +
-            "FROM Booking b JOIN `User` cu ON cu.UserID=b.ClientID JOIN Sitter st ON st.UserID=b.SitterID " +
+            "(SELECT GROUP_CONCAT(sv.ServiceName SEPARATOR ', ') FROM booking_service bs JOIN Service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=b.BookingID) AS Services, " +
+            "a.Street, a.City, " + AT_SITTER_SQL + " AS AtSitter " +
+            "FROM Booking b JOIN `User` cu ON cu.UserID=b.ClientID JOIN Sitter st ON st.UserID=b.SitterID JOIN Address a ON a.AddressID=b.AddressID " +
             "WHERE b." + (sitterUser ? "SitterID" : "ClientID") + "=? AND b.StartDateTime < ? AND b.EndDateTime >= ? " +
             "ORDER BY b.StartDateTime")) {
         p.setInt(1, userId);
@@ -42,7 +43,8 @@
                 java.time.LocalDate s = startAt.toLocalDate();
                 java.time.LocalDate e = endAt.toLocalDate();
                 String time = startAt.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US));
-                String text = "#" + r.getInt("BookingID") + " " + r.getString("Other") + " · " + r.getString("Services");
+                String text = "#" + r.getInt("BookingID") + " " + r.getString("Other") + " · " + r.getString("Services")
+                    + " · at " + (r.getInt("AtSitter") == 1 ? "sitter's address, " : "") + r.getString("Street") + ", " + r.getString("City");
                 for (java.time.LocalDate d = s.isBefore(gridStart) ? gridStart : s; !d.isAfter(e) && !d.isAfter(gridEnd); d = d.plusDays(1))
                     byDay.computeIfAbsent(d, k -> new ArrayList<>()).add(new String[]{ r.getString("Status"), (d.equals(s) ? time + " " : "") + text });
             }

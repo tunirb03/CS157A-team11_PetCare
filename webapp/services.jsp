@@ -1,46 +1,5 @@
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ include file="/WEB-INF/jspf/db.jspf" %>
-<%!
-    private static final String[] SERVICE_PRESETS = {"WALKING_30", "WALKING_60", "BOARDING_NIGHT", "HOUSE_SITTING_NIGHT", "DAYCARE_DAY"};
-    private String presetName(String preset) {
-        if ("WALKING_60".equals(preset)) return "Dog Walk (60 minutes)";
-        if ("BOARDING_NIGHT".equals(preset)) return "Dog Boarding (overnight)";
-        if ("HOUSE_SITTING_NIGHT".equals(preset)) return "House Sitting (overnight)";
-        if ("DAYCARE_DAY".equals(preset)) return "Dog Daycare (full day)";
-        return "Dog Walk (30 minutes)";
-    }
-    private String presetCategory(String preset) {
-        if ("BOARDING_NIGHT".equals(preset)) return "BOARDING";
-        if ("HOUSE_SITTING_NIGHT".equals(preset)) return "HOUSE_SITTING";
-        if ("DAYCARE_DAY".equals(preset)) return "DAYCARE";
-        return "WALKING";
-    }
-    private int presetMinutes(String preset) {
-        if ("WALKING_60".equals(preset)) return 60;
-        if ("BOARDING_NIGHT".equals(preset) || "HOUSE_SITTING_NIGHT".equals(preset)) return 1440;
-        if ("DAYCARE_DAY".equals(preset)) return 540;
-        return 30;
-    }
-    private String presetDescription(String preset) {
-        if ("WALKING_60".equals(preset)) return "A one-hour neighborhood walk for dogs that need extra exercise.";
-        if ("BOARDING_NIGHT".equals(preset)) return "Your pet stays overnight in the sitter's home, up to 24 hours.";
-        if ("HOUSE_SITTING_NIGHT".equals(preset)) return "The sitter stays overnight in your home with your pet, up to 24 hours.";
-        if ("DAYCARE_DAY".equals(preset)) return "Daytime care at the sitter's home, typically 8am to 5pm.";
-        return "A 30-minute neighborhood walk with your dog.";
-    }
-    private String presetLabel(String preset) {
-        if ("WALKING_60".equals(preset)) return "Dog walking — 60 minutes";
-        if ("BOARDING_NIGHT".equals(preset)) return "Boarding — overnight (up to 24 hours)";
-        if ("HOUSE_SITTING_NIGHT".equals(preset)) return "House sitting — overnight (up to 24 hours)";
-        if ("DAYCARE_DAY".equals(preset)) return "Daycare — full day (about 8am–5pm)";
-        return "Dog walking — 30 minutes";
-    }
-    private String durationText(String category, int minutes) {
-        if ("BOARDING".equals(category) || "HOUSE_SITTING".equals(category)) return "overnight (up to 24 hours)";
-        if ("DAYCARE".equals(category)) return "full day (about 8am–5pm)";
-        return minutes + " minutes";
-    }
-%>
 <%
     if (!isLoggedIn(session)) { response.sendRedirect("index.jsp"); return; }
     boolean sitterUser = isSitter(session);
@@ -50,23 +9,22 @@
     if ("POST".equalsIgnoreCase(request.getMethod()) && sitterUser) {
         String action = request.getParameter("action");
         int id = intParam(request.getParameter("id"), 0);
-        String preset = pick(request.getParameter("preset"), SERVICE_PRESETS);
-        String name = preset == null ? null : presetName(preset);
-        String category = preset == null ? null : presetCategory(preset);
         double price = doubleParam(request.getParameter("price"), -1);
-        int minutes = preset == null ? 0 : presetMinutes(preset);
         int capacity = intParam(request.getParameter("capacity"), 0);
         try (Connection conn = openConnection(application)) {
-            if (name == null) throw new Exception("Please choose a service type.");
             if (Double.isNaN(price) || price < 0.01 || price > 999999.99) throw new Exception("Please enter a price between $0.01 and $999,999.99.");
             if (capacity < 1 || capacity > 50) throw new Exception("Bookings at once must be between 1 and 50.");
             if ("add".equals(action)) {
-                try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM Service WHERE SitterID=? AND Category=? AND DurationMinutes=?")) {
+                String preset = pick(request.getParameter("preset"), SERVICE_PRESETS);
+                if (preset == null) throw new Exception("Please choose a service type.");
+                String category = presetCategory(preset); int minutes = presetMinutes(preset);
+                String name = serviceTitle(category, minutes);
+                try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM service WHERE SitterID=? AND Category=? AND DurationMinutes=?")) {
                     ps.setInt(1, userId); ps.setString(2, category); ps.setInt(3, minutes);
                     try (ResultSet dup = ps.executeQuery()) { if (dup.next()) throw new Exception("You already offer " + name + ". Use Edit on that service instead."); }
                 }
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "INSERT INTO Service(SitterID,ServiceName,Category,Description,Price,DurationMinutes,Capacity) VALUES(?,?,?,?,?,?,?)")) {
+                        "INSERT INTO service(SitterID,ServiceName,Category,Description,Price,DurationMinutes,Capacity) VALUES(?,?,?,?,?,?,?)")) {
                     ps.setInt(1, userId); ps.setString(2, name); ps.setString(3, category);
                     ps.setString(4, presetDescription(preset)); ps.setDouble(5, price);
                     ps.setInt(6, minutes); ps.setInt(7, capacity);
@@ -75,34 +33,24 @@
                 audit(conn, userId, "ADD_SERVICE", "Added service " + name);
                 message = "Service added.";
             } else if ("update".equals(action)) {
-                String editPreset = pick(request.getParameter("preset"), SERVICE_PRESETS);
-                if (editPreset == null) throw new Exception("Please choose a standard service type.");
-                name = presetName(editPreset); category = presetCategory(editPreset); minutes = presetMinutes(editPreset);
-                // Only when the service type is being changed: it must not become a copy of another service
-                String curCategory = null; int curMinutes = 0;
-                try (PreparedStatement ps = conn.prepareStatement("SELECT Category, DurationMinutes FROM Service WHERE ServiceID=? AND SitterID=?")) {
-                    ps.setInt(1, id); ps.setInt(2, userId);
-                    try (ResultSet cur = ps.executeQuery()) { if (cur.next()) { curCategory = cur.getString(1); curMinutes = cur.getInt(2); } }
-                }
-                if (curCategory != null && (!curCategory.equals(category) || curMinutes != minutes)) {
-                    try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM Service WHERE SitterID=? AND Category=? AND DurationMinutes=? AND ServiceID<>?")) {
-                        ps.setInt(1, userId); ps.setString(2, category); ps.setInt(3, minutes); ps.setInt(4, id);
-                        try (ResultSet dup = ps.executeQuery()) { if (dup.next()) throw new Exception("You already offer " + name + " as another service."); }
-                    }
-                }
+                // The service type is fixed once created, so old bookings keep pointing at the same kind of service.
+                // Only price, capacity and availability change. Old bookings keep booking_service.PriceAtBooking.
                 String availability = request.getParameter("active") != null ? "AVAILABLE" : "UNAVAILABLE";
                 try (PreparedStatement ps = conn.prepareStatement(
-                        "UPDATE Service SET ServiceName=?,Category=?,Description=?,Price=?,DurationMinutes=?,Capacity=?,AvailabilityStatus=? " +
-                        "WHERE ServiceID=? AND SitterID=?")) {
-                    ps.setString(1, name); ps.setString(2, category); ps.setString(3, presetDescription(editPreset));
-                    ps.setDouble(4, price); ps.setInt(5, minutes); ps.setInt(6, capacity); ps.setString(7, availability);
-                    ps.setInt(8, id); ps.setInt(9, userId);
+                        "UPDATE service SET Price=?,Capacity=?,AvailabilityStatus=? WHERE ServiceID=? AND SitterID=?")) {
+                    ps.setDouble(1, price); ps.setInt(2, capacity); ps.setString(3, availability);
+                    ps.setInt(4, id); ps.setInt(5, userId);
                     if (ps.executeUpdate() == 0) throw new Exception("That service was not found.");
                 }
-                audit(conn, userId, "UPDATE_SERVICE", "Updated service " + id + " (" + name + "), now " + availability);
-                message = "Service updated.";
+                audit(conn, userId, "UPDATE_SERVICE", "Updated service " + id + ": price $" + String.format("%.2f", price) + ", capacity " + capacity + ", now " + availability);
+                message = "Service updated. Bookings that were already made keep the price they were booked at.";
             }
-        } catch (Exception e) { error = e.getMessage(); }
+        } catch (Exception e) {
+            String m = String.valueOf(e.getMessage());
+            error = m.contains("Data truncated") && m.contains("Category")
+                ? "The database doesn't know the Drop-In Visit type yet. Run migration_services_and_locations.sql once, then try again."
+                : m;
+        }
     }
 %>
 <!DOCTYPE html>
@@ -121,11 +69,11 @@
   <% if (sitterUser) { %>
   <section class="panel">
     <h2>Add a service</h2>
-    <p class="hint">Choose one of the standard service types. You only need to set your price and capacity; the duration and description are standardized for clear booking requests.</p>
+    <p class="hint">Choose one of the standard service types, then set its price and capacity. Each option has its own price, so the 30-minute and 60-minute Dog Walk and Drop-In Visit are added and priced separately.</p>
     <form method="post" class="form-grid">
       <input type="hidden" name="action" value="add">
-      <label class="wide">Service type <select name="preset" required><% for (String p : SERVICE_PRESETS) { %><option value="<%= p %>"><%= esc(presetLabel(p)) %></option><% } %></select></label>
-      <label>Price ($) <input name="price" type="number" min="0" step="0.01" required></label>
+      <label class="wide">Service type <select name="preset" required><% for (String p : SERVICE_PRESETS) { %><option value="<%= p %>"><%= esc(serviceTitle(presetCategory(p), presetMinutes(p))) %></option><% } %></select></label>
+      <label>Price ($) <input name="price" type="number" min="0.01" step="0.01" required></label>
       <label>Bookings at once <input name="capacity" type="number" min="1" value="1" required></label>
       <div class="wide"><button class="btn btn-primary" type="submit">Add service</button></div>
     </form>
@@ -136,8 +84,8 @@
   <div class="cards">
 <%
     String serviceSql = sitterUser
-        ? "SELECT sv.*, st.BusinessName, st.ServiceArea FROM Service sv JOIN Sitter st ON st.UserID=sv.SitterID WHERE sv.SitterID=? ORDER BY sv.ServiceName"
-        : "SELECT sv.*, st.BusinessName, st.ServiceArea FROM Service sv JOIN Sitter st ON st.UserID=sv.SitterID WHERE sv.AvailabilityStatus='AVAILABLE' AND sv.SitterID=(SELECT MIN(UserID) FROM Sitter) ORDER BY sv.ServiceName";
+        ? "SELECT sv.*, st.BusinessName, st.ServiceArea FROM Service sv JOIN Sitter st ON st.UserID=sv.SitterID WHERE sv.SitterID=? ORDER BY sv.Category, sv.DurationMinutes"
+        : "SELECT sv.*, st.BusinessName, st.ServiceArea FROM Service sv JOIN Sitter st ON st.UserID=sv.SitterID WHERE sv.AvailabilityStatus='AVAILABLE' AND sv.Price>0 AND sv.SitterID=(SELECT MIN(UserID) FROM Sitter) ORDER BY sv.Category, sv.DurationMinutes";
     int serviceCount = 0;
     try (Connection conn = openConnection(application); PreparedStatement ps = conn.prepareStatement(serviceSql)) {
         if (sitterUser) ps.setInt(1, userId);
@@ -147,12 +95,14 @@
                 boolean available = "AVAILABLE".equals(rs.getString("AvailabilityStatus"));
 %>
     <article class="card">
-      <h3><%= esc(rs.getString("ServiceName")) %>
+      <% String cat = effectiveCategory(rs.getString("Category"), rs.getInt("DurationMinutes")); boolean priceSet = rs.getDouble("Price") > 0; %>
+      <h3><%= esc(serviceTitle(cat, rs.getInt("DurationMinutes"))) %>
         <% if (sitterUser && !available) { %><span class="chip chip-cancelled">Inactive</span><% } %></h3>
       <p class="card-meta">
-        Provider: <strong><%= esc(rs.getString("BusinessName")) %></strong> · <%= esc(label(rs.getString("Category"))) %> · $<%= String.format("%.2f", rs.getDouble("Price")) %>
-        · <%= esc(durationText(rs.getString("Category"), rs.getInt("DurationMinutes"))) %> · up to <%= rs.getInt("Capacity") %> booking<%= rs.getInt("Capacity") == 1 ? "" : "s" %> at a time
+        Provider: <strong><%= esc(rs.getString("BusinessName")) %></strong> · <%= priceSet ? "$" + String.format("%.2f", rs.getDouble("Price")) : "Price not set" %>
+        · <%= atSitterAddress(cat) ? "At the sitter's address" : "At your address" %> · up to <%= rs.getInt("Capacity") %> booking<%= rs.getInt("Capacity") == 1 ? "" : "s" %> at a time
       </p>
+      <% if (sitterUser && !priceSet) { %><p class="notice notice-error">No price has been entered for this service yet. Enter its price below and tick "Available to book" to offer it.</p><% } %>
       <% if (rs.getString("Description") != null) { %><p><%= esc(rs.getString("Description")) %></p><% } %>
 
       <% if (sitterUser) { %>
@@ -161,10 +111,8 @@
         <form method="post" class="form-grid">
           <input type="hidden" name="action" value="update">
           <input type="hidden" name="id" value="<%= rs.getInt("ServiceID") %>">
-          <label class="wide">Service type <select name="preset" required>
-            <% for (String p : SERVICE_PRESETS) { %><option value="<%= p %>" <%= presetCategory(p).equals(rs.getString("Category")) && presetMinutes(p) == rs.getInt("DurationMinutes") ? "selected" : "" %>><%= esc(presetLabel(p)) %></option><% } %>
-          </select></label>
-          <label>Price ($) <input name="price" type="number" min="0" step="0.01" value="<%= rs.getBigDecimal("Price") %>" required></label>
+          <p class="wide"><strong>Service type:</strong> <%= esc(serviceTitle(cat, rs.getInt("DurationMinutes"))) %> <span class="muted">(fixed; add a different option as its own service)</span></p>
+          <label>Price ($) <input name="price" type="number" min="0.01" step="0.01" <%= priceSet ? "value=\"" + rs.getBigDecimal("Price") + "\"" : "placeholder=\"Enter price\"" %> required></label>
           <label>Capacity <input name="capacity" type="number" min="1" value="<%= rs.getInt("Capacity") %>" required></label>
           <label class="check"><input type="checkbox" name="active" <%= available ? "checked" : "" %>> Available to book</label>
           <div class="wide"><button class="btn btn-primary" type="submit">Save</button></div>

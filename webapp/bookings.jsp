@@ -31,8 +31,6 @@
     // Clients can cancel a confirmed booking until this many hours before it starts
     private static final int CANCEL_HOURS = 24;
 
-    private String plainTime(java.time.LocalDateTime t) { return t.toString().replace('T', ' '); }
-
     private String keep(jakarta.servlet.http.HttpServletRequest r, boolean on, String name) {
         return on ? esc(r.getParameter(name)) : "";
     }
@@ -96,15 +94,20 @@
                 if (!"REQUESTED".equals(current) && !"CONFIRMED".equals(current))
                     throw new Exception("Only requested or confirmed bookings can be rescheduled.");
                 // The new time must still fit every service's capacity and every pet's other bookings
-                List<Integer> svcIds = new ArrayList<>(), svcCaps = new ArrayList<>();
-                List<String> svcNames = new ArrayList<>();
+                List<Integer> svcIds = new ArrayList<>(), svcCaps = new ArrayList<>(), svcMinutes = new ArrayList<>();
+                List<String> svcNames = new ArrayList<>(), svcCats = new ArrayList<>();
                 try (PreparedStatement ps = conn.prepareStatement(
-                 "SELECT sv.ServiceID, sv.ServiceName, sv.Capacity FROM booking_service bs JOIN Service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=?")) {
+                 "SELECT sv.ServiceID, sv.ServiceName, sv.Capacity, sv.Category, sv.DurationMinutes FROM booking_service bs JOIN Service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=?")) {
                     ps.setInt(1, bookingId);
                     try (ResultSet r = ps.executeQuery()) {
-                        while (r.next()) { svcIds.add(r.getInt(1)); svcNames.add(r.getString(2)); svcCaps.add(r.getInt(3)); }
+                        while (r.next()) {
+                            svcIds.add(r.getInt(1)); svcNames.add(r.getString(2)); svcCaps.add(r.getInt(3));
+                            svcMinutes.add(r.getInt(5)); svcCats.add(effectiveCategory(r.getString(4), r.getInt(5)));
+                        }
                     }
                 }
+                String ruleError = checkBookingRules(svcCats, svcMinutes, start, end);
+                if (ruleError != null) throw new Exception(ruleError);
                 for (int i = 0; i < svcIds.size(); i++) {
                     try (PreparedStatement ps = conn.prepareStatement(
                             "SELECT COUNT(*) FROM Booking b JOIN booking_service bs ON bs.BookingID=b.BookingID " +
@@ -200,8 +203,10 @@
                         try (ResultSet r = ps.executeQuery()) { if (!r.next()) throw new Exception("Please pick only your own pets."); }
                     }
                 }
-                int sitterId = 0; String serviceNames = ""; String singleCategory = null; int singleDuration = 0;
+                int sitterId = 0; String serviceNames = "";
                 List<java.math.BigDecimal> prices = new ArrayList<>();
+                List<String> cats = new ArrayList<>();
+                List<Integer> mins = new ArrayList<>();
                 for (int serviceId : serviceIds) {
                     int serviceSitter, capacity; java.math.BigDecimal price; String serviceName; String category; int durationMinutes;
                     try (PreparedStatement ps = conn.prepareStatement(
@@ -213,10 +218,11 @@
                             capacity = r.getInt("Capacity"); serviceName = r.getString("ServiceName"); category = r.getString("Category"); durationMinutes = r.getInt("DurationMinutes");
                         }
                     }
+                    if (price.signum() <= 0) throw new Exception(serviceName + " doesn't have a price yet, so it can't be booked.");
                     if (sitterId == 0) sitterId = serviceSitter;
                     else if (sitterId != serviceSitter) throw new Exception("Please pick services from one sitter at a time.");
                     prices.add(price);
-                    if (serviceIds.size() == 1) { singleCategory = category; singleDuration = durationMinutes; }
+                    cats.add(effectiveCategory(category, durationMinutes)); mins.add(durationMinutes);
                     serviceNames += (serviceNames.isEmpty() ? "" : ", ") + serviceName;
                     try (PreparedStatement ps = conn.prepareStatement(
                             "SELECT COUNT(*) FROM Booking b JOIN booking_service bs ON bs.BookingID=b.BookingID " +
@@ -225,11 +231,9 @@
                         try (ResultSet r = ps.executeQuery()) { r.next(); if (r.getInt(1) >= capacity) throw new Exception(serviceName + " is fully booked at that time. Try another time."); }
                     }
                 }
-                if (serviceIds.size() == 1 && ("WALKING".equals(singleCategory) || "DAYCARE".equals(singleCategory))) {
-                    long requestedMinutes = java.time.Duration.between(start, end).toMinutes();
-                    if (requestedMinutes != singleDuration)
-                        throw new Exception("This service uses the standard duration of " + singleDuration + " minutes. Please adjust the end time.");
-                }
+                // Service combination, duration and overnight rules (checked here, so they hold without JavaScript)
+                String ruleError = checkBookingRules(cats, mins, start, end);
+                if (ruleError != null) throw new Exception(ruleError);
                 for (int petId : petIds) {
                     try (PreparedStatement ps = conn.prepareStatement(
                             "SELECT p.PetName FROM Booking b JOIN booking_pet bp ON bp.BookingID=b.BookingID JOIN Pet p ON p.PetID=bp.PetID " +
@@ -238,30 +242,44 @@
                         try (ResultSet r = ps.executeQuery()) { if (r.next()) throw new Exception(r.getString(1) + " already has a booking at that time."); }
                     }
                 }
-                conn.setAutoCommit(false);
+                // Where the service happens: Boarding and Daycare use the sitter's address and ignore any address the form sent
                 int addressId;
-                String addressChoice = request.getParameter("addressId");
-                if ("new".equals(addressChoice) || addressChoice == null) {
-                    String street = text(request.getParameter("street")), city = text(request.getParameter("city"));
-                    String state = text(request.getParameter("state")), zip = text(request.getParameter("zip"));
-                    if (street == null || city == null || state == null || zip == null)
-                        throw new Exception("Please fill in the street, city, state, and zip code for the new address.");
-                    if (!state.matches("[A-Za-z]{2}")) throw new Exception("State must be 2 letters, like CA.");
-                    String type = pick(request.getParameter("addressType"), ADDRESS_TYPES);
-                    try (PreparedStatement ps = conn.prepareStatement(
-                            "INSERT INTO Address(UserID,Street,City,State,ZipCode,AddressType) VALUES(?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS)) {
-                        ps.setInt(1, userId); ps.setString(2, street); ps.setString(3, city);
-                        ps.setString(4, state.toUpperCase()); ps.setString(5, zip); ps.setString(6, type == null ? "HOME" : type);
-                        ps.executeUpdate();
-                        try (ResultSet keys = ps.getGeneratedKeys()) { keys.next(); addressId = keys.getInt(1); }
-                    }
+                String locationText;
+                if (atSitterAddress(cats.get(0))) {
+                    String[] loc = sitterLocation(conn, sitterId);
+                    if (loc == null) throw new Exception("The sitter has not saved a business address yet, so " + categoryLabel(cats.get(0)) + " can't be booked right now.");
+                    addressId = Integer.parseInt(loc[0]);
+                    locationText = "Sitter's address: " + addressText(loc[1], loc[2], loc[3], loc[4]);
                 } else {
-                    addressId = intParam(addressChoice, 0);
-                    try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM Address WHERE AddressID=? AND UserID=?")) {
-                        ps.setInt(1, addressId); ps.setInt(2, userId);
-                        try (ResultSet r = ps.executeQuery()) { if (!r.next()) throw new Exception("Please pick one of your own addresses."); }
+                    conn.setAutoCommit(false);
+                    String addressChoice = request.getParameter("addressId");
+                    if ("new".equals(addressChoice) || addressChoice == null) {
+                        String street = text(request.getParameter("street")), city = text(request.getParameter("city"));
+                        String state = text(request.getParameter("state")), zip = text(request.getParameter("zip"));
+                        if (street == null || city == null || state == null || zip == null)
+                            throw new Exception("Please fill in the street, city, state, and zip code for the new address.");
+                        if (!state.matches("[A-Za-z]{2}")) throw new Exception("State must be 2 letters, like CA.");
+                        String type = pick(request.getParameter("addressType"), ADDRESS_TYPES);
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "INSERT INTO Address(UserID,Street,City,State,ZipCode,AddressType) VALUES(?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS)) {
+                            ps.setInt(1, userId); ps.setString(2, street); ps.setString(3, city);
+                            ps.setString(4, state.toUpperCase()); ps.setString(5, zip); ps.setString(6, type == null ? "HOME" : type);
+                            ps.executeUpdate();
+                            try (ResultSet keys = ps.getGeneratedKeys()) { keys.next(); addressId = keys.getInt(1); }
+                        }
+                        locationText = "Your address: " + addressText(street, city, state.toUpperCase(), zip);
+                    } else {
+                        addressId = intParam(addressChoice, 0);
+                        try (PreparedStatement ps = conn.prepareStatement("SELECT Street, City, State, ZipCode FROM Address WHERE AddressID=? AND UserID=?")) {
+                            ps.setInt(1, addressId); ps.setInt(2, userId);
+                            try (ResultSet r = ps.executeQuery()) {
+                                if (!r.next()) throw new Exception("Please pick one of your own addresses.");
+                                locationText = "Your address: " + addressText(r.getString(1), r.getString(2), r.getString(3), r.getString(4));
+                            }
+                        }
                     }
                 }
+                if (conn.getAutoCommit()) conn.setAutoCommit(false);
                 int newId;
                 try (PreparedStatement ps = conn.prepareStatement(
                         "INSERT INTO Booking(ClientID,SitterID,AddressID,StartDateTime,EndDateTime,Status) VALUES(?,?,?,?,?,'REQUESTED')",
@@ -293,7 +311,7 @@
                 conn.commit();
                 conn.setAutoCommit(true);
                 createFailed = false;
-                message = "Booking #" + newId + " was requested. The sitter will confirm it.";
+                message = "Booking #" + newId + " was requested. The sitter will confirm it. Location: " + locationText + ".";
             }
         } catch (Exception e) {
             error = e.getMessage();
@@ -350,16 +368,20 @@
 <% } %>
 <% if (!sitterUser) {
      List<String[]> myPets = new ArrayList<>(), services = new ArrayList<>(), addresses = new ArrayList<>();
+     String[] sitterLoc = null;
      try (Connection c = openConnection(application)) {
          try (PreparedStatement p = c.prepareStatement("SELECT PetID, PetName, Species FROM Pet WHERE OwnerID=? ORDER BY PetName")) {
              p.setInt(1, userId);
              try (ResultSet r = p.executeQuery()) { while (r.next()) myPets.add(new String[]{r.getString(1), r.getString(2), r.getString(3)}); }
          }
          try (PreparedStatement p = c.prepareStatement(
-                 "SELECT sv.ServiceID, sv.ServiceName, sv.Category, sv.DurationMinutes, sv.Description, st.BusinessName, sv.Price FROM Service sv JOIN Sitter st ON st.UserID=sv.SitterID " +
-                 "WHERE sv.AvailabilityStatus='AVAILABLE' AND sv.SitterID=(SELECT MIN(UserID) FROM Sitter) ORDER BY sv.ServiceName");
+                 "SELECT sv.ServiceID, sv.ServiceName, sv.Category, sv.DurationMinutes, sv.Description, st.BusinessName, sv.Price, sv.SitterID FROM Service sv JOIN Sitter st ON st.UserID=sv.SitterID " +
+                 "WHERE sv.AvailabilityStatus='AVAILABLE' AND sv.Price>0 AND sv.SitterID=(SELECT MIN(UserID) FROM Sitter) ORDER BY sv.Category, sv.DurationMinutes");
               ResultSet r = p.executeQuery()) {
-                while (r.next()) services.add(new String[]{r.getString(1), r.getString(2), r.getString(3), String.valueOf(r.getInt(4)), r.getString(5), r.getString(6), String.format("%.2f", r.getDouble(7))});
+                while (r.next()) services.add(new String[]{r.getString(1), r.getString(2), r.getString(3), String.valueOf(r.getInt(4)), r.getString(5), r.getString(6), String.format("%.2f", r.getDouble(7)), effectiveCategory(r.getString(3), r.getInt(4))});
+         }
+         try (PreparedStatement p = c.prepareStatement("SELECT MIN(UserID) FROM Sitter"); ResultSet r = p.executeQuery()) {
+             if (r.next() && r.getInt(1) > 0) sitterLoc = sitterLocation(c, r.getInt(1));
          }
          try (PreparedStatement p = c.prepareStatement("SELECT AddressID, Street, City, AddressType FROM Address WHERE UserID=? ORDER BY AddressID")) {
              p.setInt(1, userId);
@@ -393,17 +415,24 @@
         <legend>Which services?</legend>
         <div class="checks">
         <% for (String[] sv : services) { %>
-          <label class="check"><input type="checkbox" name="serviceId" value="<%= sv[0] %>" data-price="<%= sv[6] %>" data-duration="<%= sv[3] %>" <%= keptServices.contains(sv[0]) ? "checked" : "" %>> <%= esc(sv[1]) %> <span class="muted">· Provider: <%= esc(sv[5]) %> · <%= esc(sv[2].equals("BOARDING") || sv[2].equals("HOUSE_SITTING") ? "overnight (up to 24 hours)" : sv[2].equals("DAYCARE") ? "full day (about 8am–5pm)" : sv[3] + " minutes") %> · $<%= sv[6] %></span><br><span class="muted"><%= esc(sv[4]) %></span></label>
+          <label class="check"><input type="checkbox" name="serviceId" value="<%= sv[0] %>" data-price="<%= sv[6] %>" data-minutes="<%= sv[3] %>" data-category="<%= esc(sv[7]) %>" data-sitter-address="<%= atSitterAddress(sv[7]) ? "1" : "0" %>" <%= keptServices.contains(sv[0]) ? "checked" : "" %>> <%= esc(sv[1]) %> <span class="muted">· $<%= sv[6] %> · <%= atSitterAddress(sv[7]) ? "at the sitter's address" : "at your address" %></span><br><span class="muted"><%= esc(sv[4]) %></span></label>
         <% } %>
         </div>
-        <p class="hint">Pick services from one sitter. <strong id="estimate">Estimated price: $0.00</strong></p>
+        <p class="hint">Dog Walk and Drop-In Visit can be combined (one of each); the 30- and 60-minute options of the same service can't. Daycare, Boarding and House Sitting are booked on their own. <strong id="estimate">Estimated price: $0.00</strong></p>
+        <p class="hint" id="timeHint"></p>
       </fieldset>
       <label>Start <input name="startTime" type="datetime-local" value="<%= keep(request, createFailed, "startTime") %>" required></label>
       <label>End <input name="endTime" type="datetime-local" value="<%= keep(request, createFailed, "endTime") %>" required></label>
 
       <fieldset class="wide">
-        <legend>Where?</legend>
-        <label>Address
+        <legend>Where will the service happen?</legend>
+        <div id="sitterLocation">
+          <p><strong>Boarding and Daycare happen at the sitter's address:</strong>
+            <%= sitterLoc == null ? "not available yet (the sitter has not saved an address)" : esc(addressText(sitterLoc[1], sitterLoc[2], sitterLoc[3], sitterLoc[4])) %></p>
+          <p class="hint">You don't need to pick an address for these services.</p>
+        </div>
+        <div id="ownerLocation">
+        <label>Your address (used for Dog Walk, Drop-In Visit and House Sitting)
           <select name="addressId">
             <% for (String[] a : addresses) { %>
               <option value="<%= a[0] %>" <%= a[0].equals(keptAddress) ? "selected" : "" %>><%= esc(a[1]) %>, <%= esc(a[2]) %> (<%= esc(label(a[3])) %>)</option>
@@ -411,13 +440,14 @@
             <option value="new" <%= addresses.isEmpty() || "new".equals(keptAddress) ? "selected" : "" %>>Add a new address (fill in below)</option>
           </select>
         </label>
-        <p class="hint">Only fill these in if you picked "Add a new address".</p>
+        <p class="hint">Only fill these in if you picked "Add a new address". They are ignored for Boarding and Daycare.</p>
         <div class="form-grid">
           <label class="wide">Street <input name="street" maxlength="150" value="<%= keep(request, createFailed, "street") %>"></label>
           <label>City <input name="city" maxlength="60" value="<%= keep(request, createFailed, "city") %>"></label>
           <label>State <input name="state" maxlength="2" placeholder="CA" value="<%= keep(request, createFailed, "state") %>"></label>
           <label>Zip code <input name="zip" maxlength="10" value="<%= keep(request, createFailed, "zip") %>"></label>
           <label>Address type <select name="addressType"><%= options(ADDRESS_TYPES, createFailed ? request.getParameter("addressType") : "HOME") %></select></label>
+        </div>
         </div>
       </fieldset>
 
@@ -434,22 +464,48 @@
       <div class="wide"><button class="btn btn-primary" type="submit">Request booking</button></div>
       <script>
         (function () {
-          var boxes = document.querySelectorAll('input[name="serviceId"]');
-          var out = document.getElementById('estimate');
+          var boxes = Array.prototype.slice.call(document.querySelectorAll('input[name="serviceId"]'));
+          var out = document.getElementById('estimate'), hint = document.getElementById('timeHint');
+          var startBox = document.querySelector('input[name="startTime"]'), endBox = document.querySelector('input[name="endTime"]');
+          var sitterLoc = document.getElementById('sitterLocation'), ownerLoc = document.getElementById('ownerLocation');
+          function pad(n) { return String(n).padStart(2, '0'); }
+          function fmt(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+          function fixed(c) { return c === 'WALKING' || c === 'DROP_IN'; }
+          // Only one Dog Walk plus one Drop-In Visit may share a booking; every other service is booked alone.
+          function compatible(a, b) { return a !== b && fixed(a) && fixed(b); }
           function update() {
-            var total = 0, selected = [];
-            boxes.forEach(function (b) { if (b.checked) { total += parseFloat(b.getAttribute('data-price')) || 0; selected.push(b); } });
+            var sel = boxes.filter(function (b) { return b.checked; });
+            var cats = sel.map(function (b) { return b.getAttribute('data-category'); });
+            var total = 0; sel.forEach(function (b) { total += parseFloat(b.getAttribute('data-price')) || 0; });
             out.textContent = 'Estimated price: $' + total.toFixed(2);
-            if (selected.length === 1) {
-              var start = document.querySelector('input[name="startTime"]'), end = document.querySelector('input[name="endTime"]');
-              if (start && start.value) {
-                var d = new Date(start.value), mins = parseInt(selected[0].getAttribute('data-duration'), 10) || 0;
-                if (!isNaN(d.getTime()) && mins) { d.setMinutes(d.getMinutes() + mins); var pad = function (n) { return String(n).padStart(2, '0'); }; end.value = d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
-              }
+            boxes.forEach(function (b) {
+              if (b.checked) { b.disabled = false; return; }
+              var c = b.getAttribute('data-category');
+              b.disabled = cats.some(function (o) { return !compatible(c, o); });
+            });
+            var atSitter = sel.some(function (b) { return b.getAttribute('data-sitter-address') === '1'; });
+            if (sitterLoc && ownerLoc) {
+              sitterLoc.style.display = (atSitter || !sel.length) ? '' : 'none';
+              ownerLoc.style.display = atSitter ? 'none' : '';
+              Array.prototype.forEach.call(ownerLoc.querySelectorAll('input,select'), function (e) { e.disabled = atSitter; });
+            }
+            endBox.readOnly = false; endBox.removeAttribute('min'); endBox.removeAttribute('max');
+            if (!sel.length) { hint.textContent = ''; return; }
+            var d = startBox.value ? new Date(startBox.value) : null, valid = d && !isNaN(d.getTime());
+            if (cats.every(fixed)) {
+              var mins = 0; sel.forEach(function (b) { mins += parseInt(b.getAttribute('data-minutes'), 10) || 0; });
+              hint.textContent = 'The end time is set automatically: ' + mins + ' minutes after the start.';
+              if (valid) { var e = new Date(d.getTime() + mins * 60000); endBox.value = fmt(e); }
+              endBox.readOnly = true;
+            } else if (cats[0] === 'DAYCARE') {
+              hint.textContent = 'Daycare can last up to 12 hours and has to end the same day.';
+              if (valid) { endBox.min = fmt(d); endBox.max = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T23:59'; }
+            } else {
+              hint.textContent = 'This is an overnight service: it ends on a later day than it starts and lasts up to 24 hours.';
+              if (valid) { endBox.min = fmt(d); endBox.max = fmt(new Date(d.getTime() + 1440 * 60000)); }
             }
           }
           boxes.forEach(function (b) { b.addEventListener('change', update); });
-          var startBox = document.querySelector('input[name="startTime"]');
           if (startBox) startBox.addEventListener('change', update);
           update();
         })();
@@ -470,7 +526,7 @@
 
     String listSql = "SELECT b.BookingID, b.Status, b.StartDateTime, b.EndDateTime, " +
         "cu.FullName AS ClientName, cu.Phone AS ClientPhone, st.BusinessName, " +
-        "a.Street, a.City, a.State, a.ZipCode, " +
+        "a.Street, a.City, a.State, a.ZipCode, " + AT_SITTER_SQL + " AS AtSitter, " +
         "(SELECT GROUP_CONCAT(p.PetName ORDER BY p.PetName SEPARATOR ', ') FROM booking_pet bp JOIN Pet p ON p.PetID=bp.PetID WHERE bp.BookingID=b.BookingID) AS Pets, " +
         "(SELECT GROUP_CONCAT(sv.ServiceName ORDER BY sv.ServiceName SEPARATOR ', ') FROM booking_service bs JOIN Service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=b.BookingID) AS Services, " +
         "(SELECT SUM(bs.PriceAtBooking) FROM booking_service bs WHERE bs.BookingID=b.BookingID) AS Total, " +
@@ -519,7 +575,7 @@
         <% if (sitterUser) { %>Client: <strong><%= esc(r.getString("ClientName")) %></strong><% if (r.getString("ClientPhone") != null) { %> (<%= esc(r.getString("ClientPhone")) %>)<% } %><br>
         <% } else { %>Sitter: <strong><%= esc(r.getString("BusinessName")) %></strong><br><% } %>
         Pets: <%= esc(r.getString("Pets")) %><br>
-        Address: <%= esc(r.getString("Street")) %>, <%= esc(r.getString("City")) %>, <%= esc(r.getString("State")) %> <%= esc(r.getString("ZipCode")) %><br>
+        <%= locationLabel(r.getInt("AtSitter") == 1, sitterUser) %>: <%= esc(addressText(r.getString("Street"), r.getString("City"), r.getString("State"), r.getString("ZipCode"))) %><br>
         Service price: $<%= String.format("%.2f", r.getDouble("Total")) %> · Payment: <%= r.getString("PaymentStatus") == null ? "not recorded yet" : esc(label(r.getString("PaymentStatus"))) %>
       </p>
       <% if (latestNote.containsKey(id)) { %><p class="card-meta">Latest update: <%= esc(latestNote.get(id)) %></p><% } %>
@@ -559,6 +615,7 @@
           <label>New start <input type="datetime-local" name="startTime" value="<%= localInput(r.getString("StartDateTime")) %>" required></label>
           <label>New end <input type="datetime-local" name="endTime" value="<%= localInput(r.getString("EndDateTime")) %>" required></label>
           <label class="wide">Reason (optional) <input type="text" name="reason" maxlength="120"></label>
+          <p class="wide hint">Dog Walk and Drop-In Visit keep their exact length. Daycare ends the same day (up to 12 hours). Boarding and House Sitting are overnight, up to 24 hours.</p>
           <div class="wide"><button class="btn btn-outline btn-small" type="submit">Save new time</button></div>
         </form>
       </details>

@@ -1,6 +1,14 @@
 <%@ page contentType="text/html; charset=UTF-8" pageEncoding="UTF-8" %>
 <%@ include file="/WEB-INF/jspf/db.jspf" %>
 <%!
+    private String categoryList(String csv) {
+        if (csv == null) return "";
+        StringBuilder b = new StringBuilder();
+        for (String c : csv.split(", ")) { if (b.length() > 0) b.append(", "); b.append(categoryLabel(c)); }
+        return b.toString();
+    }
+%>
+<%!
     // Turns a rating like 4 into four filled stars and one empty star (HTML entities)
     private String stars(int n) {
         int full = Math.max(0, Math.min(5, n));
@@ -166,7 +174,7 @@
     <article class="card">
       <h3>Booking #<%= esc(rv[0]) %> · <%= esc(rv[7]) %> <span class="chip chip-completed"><%= stars(Integer.parseInt(rv[1])) %></span></h3>
       <p class="card-meta"><%= sitterUser ? "From " : "By " %><%= esc(rv[5]) %> · For <strong><%= esc(rv[6]) %></strong> · <%= esc(rv[4]) %> · Tip: $<%= rv[3] %></p>
-      <p class="card-meta">Booking type: <%= esc(label(rv[8])) %> · Service: <%= esc(rv[7]) %></p>
+      <p class="card-meta">Booking type: <%= esc(categoryList(rv[8])) %> · Service: <%= esc(rv[7]) %></p>
       <% if (rv[2] != null) { %><p><%= esc(rv[2]) %></p><% } %>
     </article>
     <% } %>

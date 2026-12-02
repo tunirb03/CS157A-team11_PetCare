@@ -10,7 +10,6 @@
         <li><a href="bookings.jsp">Manage bookings</a></li>
         <li><a href="payments.jsp">Payments</a></li>
         <li><a href="reviews.jsp">Reviews</a></li>
-        <li><a href="careevents.jsp">Shared care schedule</a></li>
         <li><a href="reports.jsp">Reports</a></li>
         <li><a href="clients.jsp">Clients</a></li>
       <% } else { %>
@@ -19,7 +18,6 @@
         <li><a href="bookings.jsp">My bookings</a></li>
         <li><a href="payments.jsp">My payments</a></li>
         <li><a href="reviews.jsp">My reviews</a></li>
-        <li><a href="careevents.jsp">Shared care schedule</a></li>
       <% } %>
     </ul>
   </nav>

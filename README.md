@@ -21,11 +21,10 @@ PetCare Manager is a web app for a small pet-sitting business. Pet owners can sa
 |---|---|---|---|
 | FR1 | Account management | Users sign up and log in as a pet owner or the pet sitter. This is a solo business, so there is exactly one sitter account and sitter sign-up closes once it exists. Passwords (at least 8 characters) are stored as salted PBKDF2 hashes. Every page except the welcome, start, and account pages needs a login, so services can't be browsed before logging in. Sessions expire after 30 minutes of inactivity. | `start.jsp`, `account.jsp` |
 | FR2 | Pet management | Owners add, edit, and delete their own pets. A pet that has bookings cannot be deleted. | `pets.jsp` |
-| FR3 | Service management | Sitters add and edit services and mark them available or unavailable. Owners browse the available services. | `services.jsp` |
+| FR3 | Service management | Sitters add one of the standard services (Dog Walk 30/60 min, Drop-In Visit 30/60 min, Daycare up to 12 hours, Boarding, House Sitting) and set each one's price, capacity and availability. Owners browse the available services. | `services.jsp` |
 | FR4 | Booking management | Owners request a booking for one or more pets, with care instructions, and can cancel a requested booking any time, or a confirmed booking up to 24 hours before it starts. Owners can edit care instructions for each pet while the booking is open. Sitters confirm, decline, start, complete, or cancel bookings. Capacity and double-booking are checked, and bookings can't start in the past. | `bookings.jsp` |
 | FR5 | Payment management | Owners and sitters record and view payments for their bookings (cash, credit card, Venmo, or Zelle; pending, paid, or refunded). A summary shows the totals. Owners can record pending or paid; only the sitter can record a refund, and only for a paid payment. | `payments.jsp` |
 | FR6 | Review management | After a booking is completed, the owner leaves a 1 to 5 star rating, an optional comment, and an optional tip. The sitter sees the reviews, the average rating, and the tips. | `reviews.jsp` |
-| FR7 | Shared care schedule | The owner or the sitter sends one drop-off and pick-up request for a confirmed or in-progress booking. The other person accepts or declines it once, and then both accounts show the same times. Sending new times sends the request back for the other person to accept. | `careevents.jsp` |
 | FR8 | Reports | The sitter picks a date range, report type, service category, and booking status and sees revenue, number of bookings, bookings by status, the most-booked services, and the payment and booking history. | `reports.jsp` |
 | FR9 | Client account management | The sitter searches clients, sees each client's booking history, money paid, and pets, and suspends or reactivates an account with a reason. A suspended client cannot log in, and one who is already logged in can no longer request bookings, change pets, or add reviews. | `clients.jsp` |
 | FR10 | Calendar | The owner and the sitter see their bookings on a monthly calendar, color-coded by status. | `calendar.jsp` |
@@ -35,9 +34,11 @@ Rules built into the pages:
 - A payment can be recorded only after the sitter has confirmed the booking. Each booking has one payment, and saving again updates it.
 - Choosing a booking on the payments page fills in its service price. Change the amount if the final total is different, for example for several nights.
 - A booking can be reviewed once, and only after it is completed.
-- A walk or daycare booking must last the service's standard length. Picking the service fills in the end time.
-- A sitter cannot add the same standard service twice. Edit the existing one instead.
-- A shared care schedule can be accepted or declined only by the person who did not send it, and only while it is pending.
+- Dog Walk and Drop-In Visit bookings last exactly the service's length (30 or 60 minutes). Picking the service fills in the end time. The 30- and 60-minute options of the same service can't be booked together; one Dog Walk plus one Drop-In Visit can share a booking, and its length and price are the sum.
+- Daycare, Boarding and House Sitting are booked on their own. Daycare is up to 12 hours and must end the same day. Boarding and House Sitting are overnight (they end on a later day) and last up to 24 hours; a longer stay is booked in 24-hour pieces. These rules are checked on the server, not only in the browser.
+- Boarding and Daycare use the sitter's business address automatically. Dog Walk, Drop-In Visit and House Sitting use the address the owner picks or adds. Booking history, calendar, payments and reports show which one applies.
+- A sitter cannot add the same service type and duration twice (also enforced by a unique key on `service`). A service's type is fixed; its price, capacity and availability can change, and old bookings keep the price saved in `booking_service.PriceAtBooking`.
+- **Drop-In Visit, 60 minutes has no price in the sample data.** It starts unavailable. The sitter enters its price under Manage services > Edit and ticks Available to book.
 - Only the sitter can use the Clients, Reports, and Table pages.
 - New bookings, status changes, service changes, payments, reviews, and account suspensions are saved to the `audit_log` table.
 
@@ -46,6 +47,7 @@ Rules built into the pages:
 ```
 CS157A-team11_PetCare/
   petcare_DB.sql         Creates the database, tables, and sample rows
+  migration_services_and_locations.sql   Upgrades an existing database (see below)
   Team11_*.pdf           Project proposal and database design document
   webapp/
     index.jsp            Welcome page
@@ -57,7 +59,6 @@ CS157A-team11_PetCare/
     bookings.jsp         Request and manage bookings (FR4)
     payments.jsp         Record and view payments (FR5)
     reviews.jsp          Leave and view reviews (FR6)
-    careevents.jsp       Shared drop-off and pick-up schedule requests
     clients.jsp          Suspend or reactivate client accounts (sitter only)
     reports.jsp          Revenue and booking reports (sitter only)
     calendar.jsp         Monthly calendar of bookings, color-coded by status
@@ -75,6 +76,8 @@ CS157A-team11_PetCare/
 Open `petcare_DB.sql` in MySQL Workbench and run the whole file. It creates the `petcare_manager` database with the application tables and fills them with sample data. Running it again deletes everything in those tables, including accounts you made in the app, and restores the sample data.
 
 The Eclipse web module deploys the repository's `webapp/` directory, and both tracked database property files point to `petcare_manager`. If an owner page shows stale sitter data, check the active runtime's `META-INF/db.properties` and run the complete `petcare_DB.sql` script again. This resets stale seed rows and restores the single Pawsitive Care sitter, three completed bookings, and three reviews.
+
+**Already have the database from an older version?** Don't reset it. Run `migration_services_and_locations.sql` once instead. It removes the old schedule table (the cause of the "Table ... doesn't exist" error), archives `care_event` as `care_event_archive`, adds the Drop-In category, merges the Daycare services into one, standardizes service names, and moves Boarding/Daycare bookings to the sitter's business address. The Shared Care Schedule feature was removed because a booking's start and end time already are the agreed drop-off and pick-up times.
 
 ### 2. Add your MySQL login
 
@@ -128,13 +131,13 @@ The other sample owners have placeholder passwords. To make a new owner account,
 3. Back in the sitter account, open **Manage bookings** and set the booking to **Confirmed**, then later to **Completed**.
 4. In either account, open **Payments**, pick the booking, and save a payment.
 5. In the owner account, open **My reviews**, rate the completed booking, and add a tip.
-6. In either account, open **Shared care schedule**, pick the pet, and send a drop-off and pick-up time. In the other account, accept it, then check that both accounts show the same times.
+6. Book a Boarding service as an owner and check that the booking shows the sitter's address; book a Drop-In Visit and check that it shows your own address.
 7. Open **Calendar** in either account and find the booking on its days.
 8. As the sitter, open **Reports** and try the date range, report type, category, and status filters.
 9. As the sitter, open **Clients**, view a client's history, and suspend and then reactivate that client with a reason.
 10. In MySQL Workbench, run `SELECT * FROM audit_log ORDER BY LogID DESC;` to see every step recorded.
 
-Service defaults follow the common Rover-style model: walks are 30 or 60 minutes, boarding and house sitting are overnight services up to 24 hours, and daycare is a full daytime service. Sitters choose a standard service type and set only their price, capacity, and availability.
+Standard services: Dog Walk and Drop-In Visit (30 or 60 minutes each, priced separately), Daycare (up to 12 hours), Boarding and House Sitting (overnight, up to 24 hours). Sitters choose a standard type and set only its price, capacity, and availability. Drop-In Visit is its own category (`DROP_IN`), not House Sitting.
 
 ## Troubleshooting
 

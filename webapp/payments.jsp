@@ -144,10 +144,10 @@
     int payCount = 0;
     try (Connection c = openConnection(application);
          PreparedStatement p = c.prepareStatement(
-            "SELECT pm.*, cu.FullName AS ClientName, st.BusinessName, " +
+            "SELECT pm.*, cu.FullName AS ClientName, st.BusinessName, a.Street, a.City, a.State, a.ZipCode, " + AT_SITTER_SQL + " AS AtSitter, " +
             "(SELECT GROUP_CONCAT(sv.ServiceName SEPARATOR ', ') FROM booking_service bs JOIN Service sv ON sv.ServiceID=bs.ServiceID WHERE bs.BookingID=b.BookingID) AS Services " +
             "FROM Payment pm JOIN Booking b ON b.BookingID=pm.BookingID " +
-            "JOIN `User` cu ON cu.UserID=b.ClientID JOIN Sitter st ON st.UserID=b.SitterID " +
+            "JOIN `User` cu ON cu.UserID=b.ClientID JOIN Sitter st ON st.UserID=b.SitterID JOIN Address a ON a.AddressID=b.AddressID " +
             "WHERE b." + ownColumn + "=? ORDER BY pm.PaymentID DESC")) {
         p.setInt(1, userId);
         try (ResultSet r = p.executeQuery()) {
@@ -161,6 +161,7 @@
         $<%= String.format("%.2f", r.getDouble("Amount")) %> · <%= esc(label(r.getString("PaymentMethod"))) %>
         · <%= sitterUser ? "from " + esc(r.getString("ClientName")) : "to " + esc(r.getString("BusinessName")) %>
       </p>
+      <p class="card-meta"><%= locationLabel(r.getInt("AtSitter") == 1, sitterUser) %>: <%= esc(addressText(r.getString("Street"), r.getString("City"), r.getString("State"), r.getString("ZipCode"))) %></p>
       <p><%= r.getString("PaymentTime") == null ? "Not paid yet" : esc(label(r.getString("PaymentStatus"))) + " " + dt(r.getString("PaymentTime")) %></p>
     </article>
 <%

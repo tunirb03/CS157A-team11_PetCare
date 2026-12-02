@@ -120,7 +120,7 @@ CREATE TABLE `booking` (
 
 LOCK TABLES `booking` WRITE;
 /*!40000 ALTER TABLE `booking` DISABLE KEYS */;
-INSERT INTO `booking` VALUES (1,1,11,9,'2026-08-01 09:00:00','2026-08-03 17:00:00','COMPLETED','2026-07-25 10:00:00'),(2,2,11,2,'2026-08-05 08:00:00','2026-08-05 09:00:00','COMPLETED','2026-08-01 12:30:00'),(3,3,11,3,'2026-08-07 08:00:00','2026-08-07 12:00:00','COMPLETED','2026-08-03 09:15:00'),(4,5,11,9,'2026-08-14 10:00:00','2026-08-17 10:00:00','CANCELLED','2026-08-08 11:45:00'),(5,6,11,6,'2026-08-20 18:00:00','2026-08-23 09:00:00','CANCELLED','2026-08-12 20:10:00'),(6,8,11,8,'2026-09-01 07:30:00','2026-09-01 09:30:00','CANCELLED','2026-08-28 16:00:00'),(7,1,11,1,'2026-09-05 12:00:00','2026-09-05 12:45:00','CANCELLED','2026-09-02 10:20:00'),(8,4,11,4,'2026-09-10 08:00:00','2026-09-10 17:00:00','CANCELLED','2026-09-04 14:05:00'),(9,1,11,9,'2026-09-15 09:00:00','2026-09-16 17:00:00','CANCELLED','2026-09-10 08:40:00'),(10,7,11,7,'2026-09-25 08:00:00','2026-09-25 09:00:00','CANCELLED','2026-09-21 21:15:00');
+INSERT INTO `booking` VALUES (1,1,11,9,'2026-08-01 09:00:00','2026-08-03 17:00:00','COMPLETED','2026-07-25 10:00:00'),(2,2,11,2,'2026-08-05 08:00:00','2026-08-05 09:00:00','COMPLETED','2026-08-01 12:30:00'),(3,3,11,9,'2026-08-07 08:00:00','2026-08-07 12:00:00','COMPLETED','2026-08-03 09:15:00'),(4,5,11,9,'2026-08-14 10:00:00','2026-08-17 10:00:00','CANCELLED','2026-08-08 11:45:00'),(5,6,11,6,'2026-08-20 18:00:00','2026-08-23 09:00:00','CANCELLED','2026-08-12 20:10:00'),(6,8,11,8,'2026-09-01 07:30:00','2026-09-01 09:30:00','CANCELLED','2026-08-28 16:00:00'),(7,1,11,1,'2026-09-05 12:00:00','2026-09-05 12:30:00','CANCELLED','2026-09-02 10:20:00'),(8,4,11,9,'2026-09-10 08:00:00','2026-09-10 17:00:00','CANCELLED','2026-09-04 14:05:00'),(9,1,11,9,'2026-09-15 09:00:00','2026-09-16 17:00:00','CANCELLED','2026-09-10 08:40:00'),(10,7,11,7,'2026-09-25 08:00:00','2026-09-25 09:00:00','CANCELLED','2026-09-21 21:15:00');
 /*!40000 ALTER TABLE `booking` ENABLE KEYS */;
 UNLOCK TABLES;
 
@@ -176,39 +176,9 @@ CREATE TABLE `booking_service` (
 
 LOCK TABLES `booking_service` WRITE;
 /*!40000 ALTER TABLE `booking_service` DISABLE KEYS */;
-INSERT INTO `booking_service` VALUES (1,2,60.00),(2,3,40.00),(3,7,28.00),(4,2,70.00),(5,4,90.00),(6,3,55.00),(7,4,30.00),(8,7,45.00),(9,2,65.00),(10,3,40.00);
+INSERT INTO `booking_service` VALUES (1,2,60.00),(2,3,40.00),(3,7,28.00),(4,2,70.00),(5,4,90.00),(6,3,55.00),(7,5,30.00),(8,7,45.00),(9,2,65.00),(10,3,40.00);
 /*!40000 ALTER TABLE `booking_service` ENABLE KEYS */;
 UNLOCK TABLES;
-
---
--- Table structure for table `care_event`
---
-
-DROP TABLE IF EXISTS `care_event`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `care_event` (
-  `EventID` int NOT NULL AUTO_INCREMENT,
-  `BookingID` int NOT NULL,
-  `PetID` int NOT NULL,
-  `EventType` enum('DROP_OFF','PICK_UP') NOT NULL,
-  `EventTime` datetime NOT NULL,
-  PRIMARY KEY (`EventID`),
-  KEY `BookingID` (`BookingID`,`PetID`),
-  CONSTRAINT `care_event_ibfk_1` FOREIGN KEY (`BookingID`, `PetID`) REFERENCES `booking_pet` (`BookingID`, `PetID`)
-) ENGINE=InnoDB AUTO_INCREMENT=11 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Dumping data for table `care_event`
---
-
-LOCK TABLES `care_event` WRITE;
-/*!40000 ALTER TABLE `care_event` DISABLE KEYS */;
-INSERT INTO `care_event` VALUES (1,1,1,'DROP_OFF','2026-08-01 09:05:00'),(2,1,1,'PICK_UP','2026-08-03 17:20:00'),(3,3,4,'DROP_OFF','2026-08-07 08:02:00'),(4,3,4,'PICK_UP','2026-08-07 12:05:00'),(5,4,6,'DROP_OFF','2026-08-14 10:10:00'),(6,4,6,'PICK_UP','2026-08-17 10:15:00'),(7,8,5,'DROP_OFF','2026-09-10 07:55:00'),(8,8,5,'PICK_UP','2026-09-10 17:10:00'),(9,9,1,'DROP_OFF','2026-09-15 09:00:00'),(10,9,1,'PICK_UP','2026-09-16 16:50:00');
-/*!40000 ALTER TABLE `care_event` ENABLE KEYS */;
-UNLOCK TABLES;
-
 
 --
 -- Table structure for table `care_instruction`
@@ -381,14 +351,14 @@ CREATE TABLE `service` (
   `ServiceID` int NOT NULL AUTO_INCREMENT,
   `SitterID` int NOT NULL,
   `ServiceName` varchar(100) NOT NULL,
-  `Category` enum('WALKING','BOARDING','DAYCARE','HOUSE_SITTING') NOT NULL,
+  `Category` enum('WALKING','DROP_IN','DAYCARE','BOARDING','HOUSE_SITTING') NOT NULL,
   `Description` varchar(255) DEFAULT NULL,
   `Price` decimal(8,2) NOT NULL,
-  `DurationMinutes` int NOT NULL,
+  `DurationMinutes` int NOT NULL COMMENT 'Walk/Drop-In: exact minutes. Daycare: 720 = internal 12-hour limit. Boarding/House Sitting: 1440 = internal 24-hour limit. The app shows hours, never these numbers.',
   `Capacity` int NOT NULL,
   `AvailabilityStatus` enum('AVAILABLE','UNAVAILABLE') NOT NULL DEFAULT 'AVAILABLE',
   PRIMARY KEY (`ServiceID`),
-  KEY `SitterID` (`SitterID`),
+  UNIQUE KEY `service_sitter_type_duration` (`SitterID`,`Category`,`DurationMinutes`),
   CONSTRAINT `service_ibfk_1` FOREIGN KEY (`SitterID`) REFERENCES `sitter` (`UserID`),
   CONSTRAINT `service_chk_1` CHECK ((`Price` >= 0)),
   CONSTRAINT `service_chk_2` CHECK ((`DurationMinutes` > 0)),
@@ -402,7 +372,9 @@ CREATE TABLE `service` (
 
 LOCK TABLES `service` WRITE;
 /*!40000 ALTER TABLE `service` DISABLE KEYS */;
-INSERT INTO `service` VALUES (1,11,'Dog Walk (30 minutes)','WALKING','A 30-minute neighborhood walk with your dog.',25.00,30,3,'AVAILABLE'),(2,11,'Dog Boarding (overnight)','BOARDING','Your pet stays overnight in the sitter''s home, up to 24 hours.',65.00,1440,4,'AVAILABLE'),(3,11,'Dog Walk (60 minutes)','WALKING','A one-hour neighborhood walk for dogs that need extra exercise.',40.00,60,2,'AVAILABLE'),(4,11,'House Sitting (overnight)','HOUSE_SITTING','The sitter stays overnight in your home with your pet, up to 24 hours.',90.00,1440,1,'AVAILABLE'),(7,11,'Dog Daycare (full day)','DAYCARE','Daytime care at the sitter''s home, typically 8am to 5pm.',45.00,540,6,'AVAILABLE');
+-- Service 6 (Drop-In Visit, 60 minutes) has NO PRICE YET: it is saved as UNAVAILABLE with Price 0.00.
+-- The sitter enters its price on Manage services (Edit) and ticks "Available to book". Capacities below are placeholders.
+INSERT INTO `service` VALUES (1,11,'Dog Walk — 30 minutes','WALKING','A 30-minute neighborhood walk with your dog.',25.00,30,3,'AVAILABLE'),(2,11,'Boarding — overnight, up to 24 hours','BOARDING','Your pet stays overnight at the sitter''s address, up to 24 hours.',65.00,1440,4,'AVAILABLE'),(3,11,'Dog Walk — 60 minutes','WALKING','A 60-minute neighborhood walk for dogs that need extra exercise.',40.00,60,2,'AVAILABLE'),(4,11,'House Sitting — overnight, up to 24 hours','HOUSE_SITTING','The sitter stays overnight at your address with your pet, up to 24 hours.',90.00,1440,1,'AVAILABLE'),(5,11,'Drop-In Visit — 30 minutes','DROP_IN','A 30-minute visit at your address to feed, play with, and check on your pet.',30.00,30,3,'AVAILABLE'),(6,11,'Drop-In Visit — 60 minutes','DROP_IN','A 60-minute visit at your address to feed, play with, and check on your pet.',0.00,60,2,'UNAVAILABLE'),(7,11,'Daycare — up to 12 hours','DAYCARE','Daytime care at the sitter''s address, up to 12 hours, ending the same day.',45.00,720,6,'AVAILABLE');
 /*!40000 ALTER TABLE `service` ENABLE KEYS */;
 UNLOCK TABLES;
 
@@ -462,30 +434,6 @@ LOCK TABLES `user` WRITE;
 INSERT INTO `user` VALUES (1,'emily.carter@gmail.com','5v8RZagpiiM6mP2HvysnVQ==:ABTtnQgE8jnOuWeoIeGOZ01lyFx7kjCoHsL7bopTBq0=','Emily Carter','650-555-9042','ACTIVE','2026-06-02 10:15:00'),(2,'marcus.nguyen@gmail.com','2689649291080fafab120eaf697e844eea7df8e47a55015978adcb63a3c2dd2d','Marcus Nguyen','408-565-3631','ACTIVE','2026-06-05 14:20:00'),(3,'priya.raman@yahoo.com','f37b7cb06f73adcead6011b14c1147245bc7153bfd95a3efe3c2f2011e8e009f','Priya Raman','408-755-1486','ACTIVE','2026-06-08 09:05:00'),(4,'daniel.ortiz@outlook.com','7d48be451fb7ba187c09811a281bf81102816e85d112f95000bc06ed4701ff90','Daniel Ortiz','669-555-6678','ACTIVE','2026-06-11 18:40:00'),(5,'sophie.chen@gmail.com','4faa8f9feecfc1762ed09a148b31636b2c3646eebe5b827152dc52cae8ad75f8','Sophie Chen','408-555-6204','ACTIVE','2026-06-15 11:30:00'),(6,'james.whitaker@gmail.com','a217fbb7f6896a09b41d715298b60e066a7b746c6adc85556498ca61c76f2771','James Whitaker','408-905-2483','ACTIVE','2026-06-20 16:45:00'),(7,'aisha.mohammed@gmail.com','267047bc57015388e0f5cb23d6c91975bddbef017da5080e57d8813c82d2e09c','Aisha Mohammed','408-533-4673','ACTIVE','2026-06-24 08:10:00'),(8,'kevin.park@icloud.com','4058686b68c702ae7bb8b73b15d87a52ad1247a6e295450f94bd67a799d06d8c','Kevin Park','650-505-2731','ACTIVE','2026-07-01 12:00:00'),(9,'laura.gomez@gmail.com','2241cea3095c04d6f3fe6913609c88926b1eec248be188d4008a6215fbfe3900','Laura Gomez','408-505-2804','ACTIVE','2026-07-06 19:25:00'),(10,'ryan.patel@gmail.com','404f65f8cbd4a1386493618bf3a0c55a617f812ccbe25a1b83a718ac09d5aced','Ryan Patel','650-545-7420','SUSPENDED','2026-07-10 13:50:00'),(11,'maria@pawsitivecare.com','SchEB0VnOGuRvx9Mmwgx9Q==:UZm5+fPC1+TIltvIHl9ZtH17WewueTe29DAlo7KAMqQ=','Maria Lopez','669-595-7229','ACTIVE','2026-05-01 09:12:00');
 /*!40000 ALTER TABLE `user` ENABLE KEYS */;
 UNLOCK TABLES;
-
--- One shared arrival/departure request is accepted once by the other party.
-DROP TABLE IF EXISTS `care_schedule`;
-CREATE TABLE `care_schedule` (
-  `ScheduleID` int NOT NULL AUTO_INCREMENT,
-  `BookingID` int NOT NULL,
-  `PetID` int NOT NULL,
-  `DropOffTime` datetime NOT NULL,
-  `PickUpTime` datetime NOT NULL,
-  `ProposedBy` int NOT NULL,
-  `Status` enum('PENDING','ACCEPTED','DECLINED') NOT NULL DEFAULT 'PENDING',
-  `RespondedBy` int DEFAULT NULL,
-  `RespondedAt` datetime DEFAULT NULL,
-  PRIMARY KEY (`ScheduleID`),
-  UNIQUE KEY `care_schedule_booking_pet` (`BookingID`,`PetID`),
-  CONSTRAINT `care_schedule_booking_pet_fk` FOREIGN KEY (`BookingID`,`PetID`) REFERENCES `booking_pet` (`BookingID`,`PetID`),
-  CONSTRAINT `care_schedule_proposer_fk` FOREIGN KEY (`ProposedBy`) REFERENCES `user` (`UserID`),
-  CONSTRAINT `care_schedule_responder_fk` FOREIGN KEY (`RespondedBy`) REFERENCES `user` (`UserID`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-
-INSERT INTO `care_schedule` (`BookingID`,`PetID`,`DropOffTime`,`PickUpTime`,`ProposedBy`,`Status`)
-SELECT d.BookingID,d.PetID,d.EventTime,p.EventTime,b.SitterID,'ACCEPTED'
-FROM care_event d JOIN care_event p ON p.BookingID=d.BookingID AND p.PetID=d.PetID AND p.EventType='PICK_UP'
-JOIN booking b ON b.BookingID=d.BookingID WHERE d.EventType='DROP_OFF';
 
 --
 -- Dumping routines for database 'petcare_manager'

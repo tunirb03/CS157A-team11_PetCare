@@ -354,7 +354,7 @@ CREATE TABLE `service` (
   `Category` enum('WALKING','DROP_IN','DAYCARE','BOARDING','HOUSE_SITTING') NOT NULL,
   `Description` varchar(255) DEFAULT NULL,
   `Price` decimal(8,2) NOT NULL,
-  `DurationMinutes` int NOT NULL COMMENT 'Walk/Drop-In: exact minutes. Daycare: 720 = internal 12-hour limit. Boarding/House Sitting: 1440 = internal 24-hour limit. The app shows hours, never these numbers.',
+  `DurationMinutes` int NOT NULL COMMENT 'Walk/Drop-In: exact minutes. Daycare: 720 = internal 12-hour limit. Boarding/House Sitting: 1440 = one daily rate period. The app shows service text, never these numbers.',
   `Capacity` int NOT NULL,
   `AvailabilityStatus` enum('AVAILABLE','UNAVAILABLE') NOT NULL DEFAULT 'AVAILABLE',
   PRIMARY KEY (`ServiceID`),
@@ -374,7 +374,7 @@ LOCK TABLES `service` WRITE;
 /*!40000 ALTER TABLE `service` DISABLE KEYS */;
 -- Service 6 (Drop-In Visit, 60 minutes) has NO PRICE YET: it is saved as UNAVAILABLE with Price 0.00.
 -- The sitter enters its price on Manage services (Edit) and ticks "Available to book". Capacities below are placeholders.
-INSERT INTO `service` VALUES (1,11,'Dog Walk — 30 minutes','WALKING','A 30-minute neighborhood walk with your dog.',25.00,30,3,'AVAILABLE'),(2,11,'Boarding — overnight, up to 24 hours','BOARDING','Your pet stays overnight at the sitter''s address, up to 24 hours.',65.00,1440,4,'AVAILABLE'),(3,11,'Dog Walk — 60 minutes','WALKING','A 60-minute neighborhood walk for dogs that need extra exercise.',40.00,60,2,'AVAILABLE'),(4,11,'House Sitting — overnight, up to 24 hours','HOUSE_SITTING','The sitter stays overnight at your address with your pet, up to 24 hours.',90.00,1440,1,'AVAILABLE'),(5,11,'Drop-In Visit — 30 minutes','DROP_IN','A 30-minute visit at your address to feed, play with, and check on your pet.',30.00,30,3,'AVAILABLE'),(6,11,'Drop-In Visit — 60 minutes','DROP_IN','A 60-minute visit at your address to feed, play with, and check on your pet.',0.00,60,2,'UNAVAILABLE'),(7,11,'Daycare — up to 12 hours','DAYCARE','Daytime care at the sitter''s address, up to 12 hours, ending the same day.',45.00,720,6,'AVAILABLE');
+INSERT INTO `service` VALUES (1,11,'Dog Walk — 30 minutes','WALKING','A 30-minute neighborhood walk with your dog.',25.00,30,3,'AVAILABLE'),(2,11,'Boarding — overnight','BOARDING','Your pet stays overnight at the sitter''s address, charged per started 24-hour period.',65.00,1440,4,'AVAILABLE'),(3,11,'Dog Walk — 60 minutes','WALKING','A one-hour neighborhood walk for dogs that need extra exercise.',40.00,60,2,'AVAILABLE'),(4,11,'House Sitting — overnight','HOUSE_SITTING','The sitter stays overnight at your address with your pet, charged per started 24-hour period.',90.00,1440,1,'AVAILABLE'),(5,11,'Drop-In Visit — 30 minutes','DROP_IN','A 30-minute visit at your address to feed, play with, and check on your pet.',30.00,30,3,'AVAILABLE'),(6,11,'Drop-In Visit — 60 minutes','DROP_IN','A 60-minute visit at your address to feed, play with, and check on your pet.',0.00,60,2,'UNAVAILABLE'),(7,11,'Daycare — up to 12 hours','DAYCARE','Daytime care at the sitter''s address, up to 12 hours, ending the same day.',45.00,720,6,'AVAILABLE');
 /*!40000 ALTER TABLE `service` ENABLE KEYS */;
 UNLOCK TABLES;
 

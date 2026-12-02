@@ -35,9 +35,9 @@ Rules built into the pages:
 - Choosing a booking on the payments page fills in its service price. Change the amount if the final total is different, for example for several nights.
 - A booking can be reviewed once, and only after it is completed.
 - Dog Walk and Drop-In Visit bookings last exactly the service's length (30 or 60 minutes). Picking the service fills in the end time. The 30- and 60-minute options of the same service can't be booked together; one Dog Walk plus one Drop-In Visit can share a booking, and its length and price are the sum.
-- Daycare, Boarding and House Sitting are booked on their own. Daycare is up to 12 hours and must end the same day. Boarding and House Sitting are overnight (they end on a later day) and last up to 24 hours; a longer stay is booked in 24-hour pieces. These rules are checked on the server, not only in the browser.
+- Daycare, Boarding and House Sitting are booked on their own. Daycare is up to 12 hours and must end the same day. Boarding and House Sitting are overnight (they end on a later day) with no maximum stay; they are charged per started 24-hour period. These rules are checked on the server, not only in the browser.
 - Boarding and Daycare use the sitter's business address automatically. Dog Walk, Drop-In Visit and House Sitting use the address the owner picks or adds. Booking history, calendar, payments and reports show which one applies.
-- A sitter cannot add the same service type and duration twice (also enforced by a unique key on `service`). A service's type is fixed; its price, capacity and availability can change, and old bookings keep the price saved in `booking_service.PriceAtBooking`.
+- A sitter can add standard or custom services. The category and duration are fixed after creation; price, capacity and availability can change, and old bookings keep the charged price saved in `booking_service.PriceAtBooking`.
 - **Drop-In Visit, 60 minutes has no price in the sample data.** It starts unavailable. The sitter enters its price under Manage services > Edit and ticks Available to book.
 - Only the sitter can use the Clients, Reports, and Table pages.
 - New bookings, status changes, service changes, payments, reviews, and account suspensions are saved to the `audit_log` table.
@@ -137,7 +137,7 @@ The other sample owners have placeholder passwords. To make a new owner account,
 9. As the sitter, open **Clients**, view a client's history, and suspend and then reactivate that client with a reason.
 10. In MySQL Workbench, run `SELECT * FROM audit_log ORDER BY LogID DESC;` to see every step recorded.
 
-Standard services: Dog Walk and Drop-In Visit (30 or 60 minutes each, priced separately), Daycare (up to 12 hours), Boarding and House Sitting (overnight, up to 24 hours). Sitters choose a standard type and set only its price, capacity, and availability. Drop-In Visit is its own category (`DROP_IN`), not House Sitting.
+Standard services: Dog Walk and Drop-In Visit (30 or 60 minutes each, priced separately), Daycare (up to 12 hours), Boarding and House Sitting (overnight, charged per started 24-hour period). Sitters can choose a standard type or add a custom service with its own name, category, duration, price, capacity, and availability. Drop-In Visit is its own category (`DROP_IN`), not House Sitting.
 
 ## Troubleshooting
 

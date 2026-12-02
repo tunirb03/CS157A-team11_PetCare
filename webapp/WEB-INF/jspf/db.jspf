@@ -151,14 +151,16 @@
 
     private static final String[] SERVICE_CATEGORIES = {"WALKING", "DROP_IN", "DAYCARE", "BOARDING", "HOUSE_SITTING"};
 
-    // ---- Standard services -------------------------------------------------------------------
-    // Sitters pick one of these presets; they never type a service name or a duration.
+    // ---- Services -----------------------------------------------------------------------------
+    // Sitters can add a standard preset or define a custom service. The category and duration
+    // still drive booking compatibility and pricing rules.
     // DurationMinutes is stored because the schema needs a number, but users only see the text below:
     //   fixed visits (Dog Walk, Drop-In Visit): the exact length, 30 or 60 minutes
     //   Daycare: DAYCARE_MAX_MINUTES is only the internal 12-hour limit, shown as "up to 12 hours"
     //   Boarding / House Sitting: OVERNIGHT_MAX_MINUTES is only the internal 24-hour limit
     private static final int DAYCARE_MAX_MINUTES = 720;
     private static final int OVERNIGHT_MAX_MINUTES = 1440;
+    private static final int BOOKING_START_GRACE_MINUTES = 5;
     private static final String[] SERVICE_PRESETS = {
         "WALKING_30", "WALKING_60", "DROP_IN_30", "DROP_IN_60", "DAYCARE", "BOARDING", "HOUSE_SITTING"};
 
@@ -200,7 +202,7 @@
     private String durationText(String category, int minutes) {
         if (isFixedDuration(category)) return minutes + " minutes";
         if ("DAYCARE".equals(category)) return "up to 12 hours";
-        if (isOvernight(category) && minutes >= OVERNIGHT_MAX_MINUTES) return "overnight, up to 24 hours";
+        if (isOvernight(category)) return "overnight";
         return minutes + " minutes";
     }
 
@@ -214,8 +216,8 @@
         if ("DROP_IN_30".equals(preset)) return "A 30-minute visit at your address to feed, play with, and check on your pet.";
         if ("DROP_IN_60".equals(preset)) return "A 60-minute visit at your address to feed, play with, and check on your pet.";
         if ("DAYCARE".equals(preset)) return "Daytime care at the sitter's address, up to 12 hours, ending the same day.";
-        if ("BOARDING".equals(preset)) return "Your pet stays overnight at the sitter's address, up to 24 hours.";
-        return "The sitter stays overnight at your address with your pet, up to 24 hours.";
+        if ("BOARDING".equals(preset)) return "Your pet stays overnight at the sitter's address, charged per started 24-hour period.";
+        return "The sitter stays overnight at your address with your pet, charged per started 24-hour period.";
     }
 
     // ---- Booking rules -----------------------------------------------------------------------
@@ -226,7 +228,7 @@
     //     time window and the place. Only one Dog Walk plus one Drop-In Visit can share a booking.
     //   * Dog Walk / Drop-In Visit: the booking lasts exactly the sum of the chosen lengths.
     //   * Daycare: up to 12 hours, starting and ending on the same day (never overnight).
-    //   * Boarding / House Sitting: overnight (ends on a later day), up to 24 hours.
+    //   * Boarding / House Sitting: overnight (ends on a later day), with no maximum stay length.
     private String checkBookingRules(List<String> categories, List<Integer> minutes,
                                      java.time.LocalDateTime start, java.time.LocalDateTime end) {
         if (categories.isEmpty()) return "Please pick at least one service.";
@@ -254,9 +256,13 @@
             if (actual > DAYCARE_MAX_MINUTES) return "Daycare can last up to 12 hours.";
         } else {   // Boarding, House Sitting
             if (!end.toLocalDate().isAfter(start.toLocalDate())) return categoryLabel(c0) + " is an overnight service, so it has to end on a later day than it starts.";
-            if (actual > OVERNIGHT_MAX_MINUTES) return categoryLabel(c0) + " can last up to 24 hours. For a longer stay, book each 24 hours separately.";
         }
         return null;
+    }
+
+    private int started24HourPeriods(java.time.LocalDateTime start, java.time.LocalDateTime end) {
+        long minutes = java.time.Duration.between(start, end).toMinutes();
+        return (int) Math.max(1, (minutes + OVERNIGHT_MAX_MINUTES - 1) / OVERNIGHT_MAX_MINUTES);
     }
 
     private String plainTime(java.time.LocalDateTime t) { return t.toString().replace('T', ' '); }

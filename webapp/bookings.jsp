@@ -83,7 +83,8 @@
                 String reason = text(request.getParameter("reason"));
                 if (start == null || end == null) throw new Exception("Please enter a new start and end time.");
                 if (!end.isAfter(start)) throw new Exception("The end time must be after the start time.");
-                if (start.isBefore(java.time.LocalDateTime.now())) throw new Exception("The new start time must be in the future.");
+                if (start.isBefore(java.time.LocalDateTime.now().minusMinutes(BOOKING_START_GRACE_MINUTES)))
+                    throw new Exception("The new start time is too far in the past. Start times within " + BOOKING_START_GRACE_MINUTES + " minutes of now are allowed.");
                 if (reason != null && reason.length() > 120) throw new Exception("The reason can be at most 120 characters.");
                 String current = null;
                 try (PreparedStatement ps = conn.prepareStatement("SELECT Status FROM Booking WHERE BookingID=? AND SitterID=?")) {
@@ -195,7 +196,8 @@
                 java.time.LocalDateTime end = parseLocal(request.getParameter("endTime"));
                 if (start == null || end == null) throw new Exception("Please enter a start and end time.");
                 if (!end.isAfter(start)) throw new Exception("The end time must be after the start time.");
-                if (start.isBefore(java.time.LocalDateTime.now())) throw new Exception("The start time must be in the future.");
+                if (start.isBefore(java.time.LocalDateTime.now().minusMinutes(BOOKING_START_GRACE_MINUTES)))
+                    throw new Exception("The start time is too far in the past. Start times within " + BOOKING_START_GRACE_MINUTES + " minutes of now are allowed.");
                 if (!accountActive(conn, userId)) throw new Exception("This account is suspended, so it can't request bookings.");
                 for (int petId : petIds) {
                     try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM Pet WHERE PetID=? AND OwnerID=?")) {
@@ -234,6 +236,10 @@
                 // Service combination, duration and overnight rules (checked here, so they hold without JavaScript)
                 String ruleError = checkBookingRules(cats, mins, start, end);
                 if (ruleError != null) throw new Exception(ruleError);
+                if (isOvernight(cats.get(0))) {
+                    int periods = started24HourPeriods(start, end);
+                    prices.set(0, prices.get(0).multiply(java.math.BigDecimal.valueOf(periods)));
+                }
                 for (int petId : petIds) {
                     try (PreparedStatement ps = conn.prepareStatement(
                             "SELECT p.PetName FROM Booking b JOIN booking_pet bp ON bp.BookingID=b.BookingID JOIN Pet p ON p.PetID=bp.PetID " +
@@ -418,7 +424,7 @@
           <label class="check"><input type="checkbox" name="serviceId" value="<%= sv[0] %>" data-price="<%= sv[6] %>" data-minutes="<%= sv[3] %>" data-category="<%= esc(sv[7]) %>" data-sitter-address="<%= atSitterAddress(sv[7]) ? "1" : "0" %>" <%= keptServices.contains(sv[0]) ? "checked" : "" %>> <%= esc(sv[1]) %> <span class="muted">· $<%= sv[6] %> · <%= atSitterAddress(sv[7]) ? "at the sitter's address" : "at your address" %></span><br><span class="muted"><%= esc(sv[4]) %></span></label>
         <% } %>
         </div>
-        <p class="hint">Dog Walk and Drop-In Visit can be combined (one of each); the 30- and 60-minute options of the same service can't. Daycare, Boarding and House Sitting are booked on their own. <strong id="estimate">Estimated price: $0.00</strong></p>
+        <p class="hint">Dog Walk and Drop-In Visit can be combined (one of each); the 30- and 60-minute options of the same service can't. Daycare, Boarding and House Sitting are booked on their own. Overnight services are charged per started 24-hour period. <strong id="estimate">Estimated price: $0.00</strong></p>
         <p class="hint" id="timeHint"></p>
       </fieldset>
       <label>Start <input name="startTime" type="datetime-local" value="<%= keep(request, createFailed, "startTime") %>" required></label>
@@ -471,12 +477,18 @@
           function pad(n) { return String(n).padStart(2, '0'); }
           function fmt(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); }
           function fixed(c) { return c === 'WALKING' || c === 'DROP_IN'; }
+          function overnight(c) { return c === 'BOARDING' || c === 'HOUSE_SITTING'; }
           // Only one Dog Walk plus one Drop-In Visit may share a booking; every other service is booked alone.
           function compatible(a, b) { return a !== b && fixed(a) && fixed(b); }
           function update() {
             var sel = boxes.filter(function (b) { return b.checked; });
             var cats = sel.map(function (b) { return b.getAttribute('data-category'); });
             var total = 0; sel.forEach(function (b) { total += parseFloat(b.getAttribute('data-price')) || 0; });
+            if (sel.length === 1 && overnight(cats[0]) && startBox.value && endBox.value) {
+              var overnightStart = new Date(startBox.value), overnightEnd = new Date(endBox.value);
+              var overnightMinutes = (overnightEnd - overnightStart) / 60000;
+              if (overnightMinutes > 0) total *= Math.ceil(overnightMinutes / 1440);
+            }
             out.textContent = 'Estimated price: $' + total.toFixed(2);
             boxes.forEach(function (b) {
               if (b.checked) { b.disabled = false; return; }
@@ -501,12 +513,13 @@
               hint.textContent = 'Daycare can last up to 12 hours and has to end the same day.';
               if (valid) { endBox.min = fmt(d); endBox.max = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T23:59'; }
             } else {
-              hint.textContent = 'This is an overnight service: it ends on a later day than it starts and lasts up to 24 hours.';
-              if (valid) { endBox.min = fmt(d); endBox.max = fmt(new Date(d.getTime() + 1440 * 60000)); }
+              hint.textContent = 'This is an overnight service: it ends on a later day than it starts and is charged per started 24-hour period.';
+              if (valid) { endBox.min = fmt(d); endBox.removeAttribute('max'); }
             }
           }
           boxes.forEach(function (b) { b.addEventListener('change', update); });
           if (startBox) startBox.addEventListener('change', update);
+          if (endBox) endBox.addEventListener('change', update);
           update();
         })();
       </script>
@@ -615,7 +628,7 @@
           <label>New start <input type="datetime-local" name="startTime" value="<%= localInput(r.getString("StartDateTime")) %>" required></label>
           <label>New end <input type="datetime-local" name="endTime" value="<%= localInput(r.getString("EndDateTime")) %>" required></label>
           <label class="wide">Reason (optional) <input type="text" name="reason" maxlength="120"></label>
-          <p class="wide hint">Dog Walk and Drop-In Visit keep their exact length. Daycare ends the same day (up to 12 hours). Boarding and House Sitting are overnight, up to 24 hours.</p>
+          <p class="wide hint">Dog Walk and Drop-In Visit keep their exact length. Daycare ends the same day (up to 12 hours). Boarding and House Sitting are overnight and charged per started 24-hour period.</p>
           <div class="wide"><button class="btn btn-outline btn-small" type="submit">Save new time</button></div>
         </form>
       </details>
